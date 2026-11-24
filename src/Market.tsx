@@ -5,13 +5,14 @@ import { fmtMoney, posGroup, matchesPos, rankOrder, POS_ORDER, POS_GROUPS, type 
 import { Logo } from './Logo'
 import type { PSnap } from './snapshots'
 
-type Lens = 'expiring' | 'free' | 'gems' | 'drops' | 'stuck'
+type Lens = 'expiring' | 'free' | 'gems' | 'drops' | 'stuck' | 'clauses'
 const LENSES: { key: Lens; label: string; blurb: string }[] = [
   { key: 'expiring', label: 'Expiring contracts', blurb: 'Deals running out at strong clubs — cheap now, free soon.' },
   { key: 'free', label: 'Free agents', blurb: 'No club at all: signable for nothing but wages.' },
   { key: 'gems', label: 'Hidden gems', blurb: 'High potential at clubs too small to keep them.' },
   { key: 'drops', label: 'Value drops', blurb: 'Worth less than in your previous save — cheaper than they were.' },
   { key: 'stuck', label: 'Blocked talent', blurb: 'Good young players behind someone better at their own club.' },
+  { key: 'clauses', label: 'Release clauses', blurb: 'Players whose clause you can simply pay — cheapest relative to their value first.' },
 ]
 
 export function Market({ world, prev, openClub, pick }: { world: World; prev: Map<number, PSnap> | null; openClub: (id: number) => void; pick: (p: Player) => void }) {
@@ -43,6 +44,8 @@ export function Market({ world, prev, openClub, pick }: { world: World; prev: Ma
         if (!prev) return []
         return base.filter(p => { const w = prev.get(p.id); return w && p.value < w.v }).sort((a, b) => (prev.get(a.id)!.v - a.value) > (prev.get(b.id)!.v - b.value) ? -1 : 1)
       }
+      case 'clauses':
+        return base.filter(p => p.releaseClause > 0 && !p.isFreeAgent && realClub(p)).sort((a, b) => a.releaseClause / Math.max(1, a.value) - b.releaseClause / Math.max(1, b.value) || rankOrder(a, b))
       case 'stuck': {
         return base.filter(p => {
           if (p.isFreeAgent || !realClub(p) || p.age > Math.min(maxAge, 24)) return false
@@ -64,7 +67,7 @@ export function Market({ world, prev, openClub, pick }: { world: World; prev: Ma
     <h1>Market finder</h1>
     <p className="sub">Ready-made searches for the players worth chasing. Everything respects the save's date, so "expiring" means expiring in this season.</p>
     <div className="lens-row">
-      {LENSES.map(l => <button key={l.key} className={'lens' + (lens === l.key ? ' on' : '')} onClick={() => setLens(l.key)}>
+      {LENSES.filter(l => l.key !== 'clauses' || world.version === 27).map(l => <button key={l.key} className={'lens' + (lens === l.key ? ' on' : '')} onClick={() => setLens(l.key)}>
         <b>{l.label}</b><span>{l.blurb}</span>
       </button>)}
     </div>
@@ -82,7 +85,7 @@ export function Market({ world, prev, openClub, pick }: { world: World; prev: Ma
     {rows.length === 0 ? <p className="dim">Nothing matches — loosen the filters.</p> :
       <Table className="tbl"><thead><tr>
         <th className="num">#</th><th>Player</th><th>Pos</th><th className="num">Age</th><th>Club</th><th className="num">OVR</th><th className="num">POT</th><th className="num">Value</th>
-        <th>{lens === 'expiring' ? 'Contract' : lens === 'gems' ? 'Growth' : lens === 'drops' ? 'Since last save' : lens === 'stuck' ? 'Behind' : 'Was at'}</th>
+        <th>{lens === 'expiring' ? 'Contract' : lens === 'gems' ? 'Growth' : lens === 'drops' ? 'Since last save' : lens === 'stuck' ? 'Behind' : lens === 'clauses' ? 'Release clause' : 'Was at'}</th>
       </tr></thead><tbody>
         {visible.map((p, i) => {
           const team = world.teamById.get(p.teamId)
@@ -102,6 +105,7 @@ export function Market({ world, prev, openClub, pick }: { world: World; prev: Ma
               {lens === 'gems' && <>+{p.pot - p.ovr} to come</>}
               {lens === 'drops' && was && <span className="trend down">−{fmtMoney(was.v - p.value)}</span>}
               {lens === 'stuck' && blocker && <>{blocker.shortName} <span className="dim">{blocker.ovr}</span></>}
+              {lens === 'clauses' && <><b style={{ color: 'var(--ink)' }}>{fmtMoney(p.releaseClause)}</b> · {(p.releaseClause / Math.max(1, p.value)).toFixed(1)}× value{p.wage != null && <> · {fmtMoney(p.wage)}/wk</>}</>}
               {lens === 'free' && <>{p.tenure === 'Just signed' ? 'newly released' : p.joinedLabel}</>}
             </td>
           </tr>

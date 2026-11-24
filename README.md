@@ -211,3 +211,25 @@ A world ranking of every real league club by squad rating (`src/Rankings.tsx`), 
   - Games & saves shows how much browser storage the Companion uses;
   - **Free up space** removes the stored FC files (~15 MB each) of all but the latest three saves, keeping their snapshot data for comparisons;
   - the app asks the browser to keep its storage persistent.
+
+## FC 27 saves (v35)
+
+FC 27 career saves open alongside FC 26 ones; the rail shows which game the save is from.
+
+- **Container:** an FC 27 save body is one zstd frame. It is preceded by its uncompressed and compressed sizes (u64 each) and decompressed in the browser with `fzstd`. A directory after the `LTLE` marker lists ~80 tagged sections (`src/parser.ts → unpackSave`). The two T3DB databases inside keep the FC 26 table layout.
+- **ID fixes (`src/fc27.ts`):** several ID fields are stored against a different base. Subtracting 1 from player IDs and 2 from club and league IDs restores the real EA IDs, which keeps names, crests and links working. A manager's club is off by 1. Contract end years are stored as two digits.
+  - Worked out by matching about 13,000 players, 749 clubs and about 500 managers present in both games.
+- **Names:** FC 27 renumbered its name tables, so names come from `public/data/names-fc27.json`, keyed by real player ID. That file combines the FC 26 names by ID with names carried over by matching birth date, nationality, height and foot, and covers about 16,900 of 22,400 players. The pencil covers the rest.
+- **Your career:** FC 27 keeps career data outside the database. Your club comes from the manager row with ID 9999, the season from the save's date, and league tables are rebuilt from wins, draws, losses and goals.
+- **New data:**
+  - **Wages:** every player has a weekly wage, shown in all squads and as each club's wage bill.
+  - **Release clauses:** shown on the player card and in a new Market finder lens, cheapest relative to value first.
+  - **Growth profile (1–6):** on the player card and as a Player search filter. Names come from CMTracker's list of EA's six profiles. The number-to-name mapping is inferred from the data and marked "likely".
+  - **Last ten match ratings:** for your squad, read from the `mflp` section.
+- **Not yet available for FC 27:**
+  - season stats;
+  - contract details beyond the end year;
+  - loans and manager history;
+  - player-career detection.
+  These live in FC 27's new section formats and still need decoding. The league-goals field is hidden because FC 27 doesn't update it after a Live Start.
+- **Games:** FC 26 and FC 27 saves don't share IDs or seasons, so importing one into a game that holds the other asks first.

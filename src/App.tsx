@@ -6,6 +6,8 @@ import { Transfers } from './Transfers'
 import { Market } from './Market'
 import { Rankings } from './Rankings'
 import { buildInWorker } from './loader'
+import { decodeSave } from './decode'
+import { GROWTH_PROFILES } from './fc27'
 import { fromWorld, saveWithFile, getSnapshot, getSavedFile, saveSnapshot, allSnapshots, setHistoryPosition, recoverFinish, historyKey, type HistoryFinish, listGames, toggleTarget, type Game } from './snapshots'
 import { Games, Timeline, Youth, Planner, Shortlist } from './Features'
 import { depthIndex, opportunity, lineupIndex, inSavedXI, suitors } from './planning'
@@ -203,19 +205,21 @@ export default function App() {
       const active = selectedGame ?? game
       if (!active) throw new Error('Select or create a game before opening a save.')
       const buf = await file.arrayBuffer()
-      if (!isCareerSave(buf)) throw new Error('This file is not an FC 26 career save. Pick a file that starts with "CmMgr" from your settings folder.')
+      if (!isCareerSave(buf)) throw new Error('This file is not an FC 26 career save. Pick a file that starts with "CmMgr" from your FC settings folder.')
       setBusy('Decoding databases…')
       // Heavy lifting happens in a worker; fall back to this thread if workers are unavailable.
       const viaWorker = buildInWorker(buf, loadOverrides(), setBusy)
       const w = viaWorker ? await viaWorker : await (async () => {
         await ensureAssets(); await new Promise(r => setTimeout(r, 20))
-        const tables = parseSave(buf, assets.current!.meta)
-        if (!tables.players?.length) throw new Error('No player table was found in this save.')
-        return buildWorld(tables, assets.current!.names, assets.current!.nations, assets.current!.vm, loadOverrides())
+        return decodeSave(buf, assets.current!, loadOverrides(), () => fetch('/data/names-fc27.json').then(r => r.json()), setBusy)
       })()
       const existing = existingId && !restoring ? await getSnapshot(existingId) : undefined
       if (existingId) { setSnapId(existingId); rememberOpen(active.id, existingId); if (existing && !restoring) await saveSnapshot({ ...fromWorld(w, file.name, active.id), id: existing.id, order: existing.order, label: existing.label, savedAt: existing.savedAt }) }
-      else { const s = fromWorld(w, file.name, active.id); await saveWithFile(s, buf); setSnapId(s.id); rememberOpen(active.id, s.id); setSnapTick(x => x + 1); navigator.storage?.persist?.().catch(() => {}) }
+      else {
+        // FC 26 and FC 27 worlds don't share IDs or seasons, so keep them in separate games.
+        const prior = await allSnapshots(active.id), other = prior.find(x => (x.ver ?? 26) !== w.version)
+        if (other && !window.confirm(`This is an FC ${w.version} save, but "${active.name}" already holds FC ${other.ver ?? 26} saves. Comparisons between them won't line up.\n\nOK adds it anyway. Cancel stops so you can create a new game for this career in Games & saves.`)) throw new Error(`Not added: create a new game for your FC ${w.version} career in Games & saves, then import the save there.`)
+        const s = fromWorld(w, file.name, active.id); await saveWithFile(s, buf); setSnapId(s.id); rememberOpen(active.id, s.id); setSnapTick(x => x + 1); navigator.storage?.persist?.().catch(() => {}) }
       const home: View = w.career.mode === 'player' && w.career.me ? { kind: 'me' } : w.career.club ? { kind: 'my' } : { kind: 'leagues' }
       // A reopened tab goes back to the screen in its address; a freshly opened save starts at home.
       const target = restoring ? fromHash.current : null
@@ -227,9 +231,9 @@ export default function App() {
   }
 
   const gamePanel = <fieldset className="game-controls" disabled={!!busy}><Games active={game} onSelect={selectGame} onLoad={load} refresh={snapTick} /></fieldset>
-  if (!world && reopening) return <div className="landing reopening"><div className="hero"><div><h1>FC26 Manager Companion</h1><p className="sub" role="status" style={{ margin: 0 }}>{busy || 'Reopening your save…'}</p></div></div><div className="reopen-bar"><i /></div></div>
+  if (!world && reopening) return <div className="landing reopening"><div className="hero"><div><h1>FC Manager Companion</h1><p className="sub" role="status" style={{ margin: 0 }}>{busy || 'Reopening your save…'}</p></div></div><div className="reopen-bar"><i /></div></div>
   if (!world) return <div className="landing">
-    <div className="hero"><div><h1>FC26 Manager Companion</h1><p className="sub" style={{ margin: 0 }}>Open a career save and browse every league, club and player in your world — ratings, potential, values, contracts and how they change save by save.</p></div><ThemeButton t={themeCtl} /></div>
+    <div className="hero"><div><h1>FC Manager Companion</h1><p className="sub" style={{ margin: 0 }}>Open an FC 26 or FC 27 career save and browse every league, club and player in your world — ratings, potential, values, contracts and how they change save by save.</p></div><ThemeButton t={themeCtl} /></div>
     <div className="grid">
       <div className="card"><h2>Add a save</h2><DropScreen onFile={load} busy={busy} err={err} /></div>
       <div className="card"><h2>Your games</h2>{gamePanel}</div>
@@ -241,7 +245,7 @@ export default function App() {
   return (<PrevCtx.Provider value={prev}><RenameCtx.Provider value={rename}>
     <TargetContext.Provider value={{ ids: game?.shortlist ?? [], toggle }}><div className="shell">
       <aside className="rail">
-        <div className="brand"><small style={{ marginTop: 0, marginBottom: 6 }}>FC26 Companion</small>{c.mode === 'player' ? 'Player Desk' : 'Manager Desk'}<small>{fileName}</small></div>
+        <div className="brand"><small style={{ marginTop: 0, marginBottom: 6 }}>FC Companion · <span className="gbadge">FC {world.version}</span></small>{c.mode === 'player' ? 'Player Desk' : 'Manager Desk'}<small>{fileName}</small></div>
         <ClubSwitcher world={world} viewed={viewedClub ?? undefined} go={id => setView({ kind: 'club', id })} />
         <nav>
           <button className={view.kind === 'games' ? 'on' : ''} onClick={() => setView({ kind: 'games' })}>Games &amp; saves</button>
@@ -382,6 +386,7 @@ function ClubHeader({ t, world }: { t: Team; world: World }) {
         <div className="kpi"><b>{fmtMoney(t.squadValue)}</b><span>Squad value</span></div>
         <div className="kpi"><b>{t.worth ? fmtMoney(t.worth) : '–'}</b><span>Club worth</span></div>
         <div className="kpi"><b>{t.squadSize} · {t.avgAge}</b><span>Players · average age</span></div>
+        {world.version === 27 && <div className="kpi"><b>{fmtMoney(t.players.reduce((s, p) => s + (p.wage ?? 0), 0))}</b><span>Wage bill / week</span></div>}
       </div>
     </div>
     {r && <Collapse open={how}><RatingBreakdown t={t} /></Collapse>}
@@ -426,7 +431,7 @@ function Roster({ players, world, pick, wages, highlight }: { players: Player[];
   let lastGrp = ''
   return <>
     <div className="bar"><span style={{ color: 'var(--ink-2)' }}>Order by</span><div className="seg">{(['pos', 'ovr', 'pot', 'value', 'age', 'nation'] as const).map(k => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{{ pos: 'Position', ovr: 'Overall', pot: 'Potential', value: 'Value', age: 'Age', nation: 'Nationality' }[k]}</button>)}</div><span className="count">{players.length} players</span></div>
-    <Table className="tbl"><thead><tr><th className="num">#</th><th>Player</th><th>Pos</th><th>Also</th><th className="num">Age</th><th className="num">Rank</th><th>Class</th><th>Archetype</th><th className="num">OVR</th><th className="num">POT</th><th className="num">Value</th>{wages && <th className="num">Wage / wk</th>}<th className="num">Contract</th><th className="num">Goals</th></tr></thead><tbody>
+    <Table className="tbl"><thead><tr><th className="num">#</th><th>Player</th><th>Pos</th><th>Also</th><th className="num">Age</th><th className="num">Rank</th><th>Class</th><th>Archetype</th><th className="num">OVR</th><th className="num">POT</th><th className="num">Value</th>{wages && <th className="num">Wage / wk</th>}<th className="num">Contract</th>{world.version !== 27 && <th className="num">Goals</th>}</tr></thead><tbody>
       {rows.map(p => {
         const g = mode === 'pos' ? posGroup(p.pos) : mode === 'nation' ? p.nation : ''
         const label = mode === 'nation' ? `${g} · ${natCount.get(g)} player${natCount.get(g) === 1 ? '' : 's'}` : ({ GK: 'Goalkeepers', DEF: 'Defenders', MID: 'Midfielders', ATT: 'Forwards' } as Record<string, string>)[g]
@@ -438,7 +443,7 @@ function Roster({ players, world, pick, wages, highlight }: { players: Player[];
           <td><Pos p={p.pos} /></td><td className="dim">{p.positions.slice(1).join(' ')}</td><td className="num">{p.age}</td><td className="num"><RankTag p={p} was={prev?.map.get(p.id)?.rk} /></td><td><ClassTag p={p} /></td><td className="arch-cell" title={p.nation}>{p.archetype.roleLabel ?? p.archetype.label}</td>
           <td className="num"><Rating v={p.ovr} /></td><td className="num"><Rating v={p.pot} /></td><td className="num">{fmtMoney(p.value)}<Delta now={p.value} was={prev?.map.get(p.id)?.v} money /></td>
           {wages && <td className="num">{p.wage != null ? fmtMoney(p.wage) : '–'}</td>}
-          <td className="num">{p.contractUntil || '–'}<small className="sub-nation" title={`Joined ${p.joinedLabel}`}>{p.tenure} at club</small></td><td className="num dim">{p.leagueGoals}</td>
+          <td className="num">{p.contractUntil || '–'}<small className="sub-nation" title={`Joined ${p.joinedLabel}`}>{p.tenure} at club</small></td>{world.version !== 27 && <td className="num dim">{p.leagueGoals}</td>}
         </tr></Fragment>
       })}
     </tbody></Table>
@@ -449,7 +454,7 @@ function ClubView({ team, world, back, pick }: { team: Team; world: World; back:
   return <>
     <div className="crumb"><button onClick={back}>{team.league}</button><span>/</span><span>{team.name}</span></div>
     <ClubHeader t={team} world={world} />
-    <Roster players={team.players} world={world} pick={pick} wages={team.id === world.career.clubId} />
+    <Roster players={team.players} world={world} pick={pick} wages={team.id === world.career.clubId || world.version === 27} />
   </>
 }
 
@@ -491,7 +496,7 @@ function MyPlayer({ me, world, gameId, refresh, pick, openClub }: { me: Player; 
           <div><span>Squad role</span><b>{me.squadPos}{me.jersey ? ` · #${me.jersey}` : ''}</b></div>
           <div><span>At club since</span><b>{me.joinedLabel}<span className="dim" style={{ display: 'block', fontWeight: 400, fontSize: 12 }}>{me.tenure}</span></b></div>
           {world.career.agent && <div><span>Agent</span><b>{world.career.agent}</b></div>}
-          <div><span>League goals</span><b>{me.leagueGoals}</b></div>
+          {world.version !== 27 && <div><span>League goals</span><b>{me.leagueGoals}</b></div>}
         </div>
         <button className="btn" onClick={() => pick(me)}>Full profile — attributes, roles, history</button>
       </div>
@@ -518,7 +523,7 @@ function MyPlayer({ me, world, gameId, refresh, pick, openClub }: { me: Player; 
     <Suitors p={me} world={world} openClub={openClub} />
 
     <h2>Teammates</h2>
-    {team ? <Roster players={team.players} world={world} pick={pick} wages={false} highlight={me.id} /> : <p className="dim">You are without a club.</p>}
+    {team ? <Roster players={team.players} world={world} pick={pick} wages={world.version === 27} highlight={me.id} /> : <p className="dim">You are without a club.</p>}
 
     {gameId && <Timeline id={me.id} gameId={gameId} refresh={refresh} />}
   </>
@@ -540,7 +545,7 @@ function MyClub({ world, open, pick, game, onGameChange }: { game: Game | null; 
     {tab === 'youth' ? <Youth world={world} pick={pick} /> : tab === 'planning' ? <Planner world={world} pick={pick} /> : <>
     <div className="split">
       <div className="kpi"><b>{fmtMoney(wageBill)}</b><span>Weekly wage bill across {contracted.length} contracts</span></div>
-      <div className="kpi"><b>{c.manager}</b><span>Manager · season {c.season} ({seasonLabel(c.season)}) · {fmtMoney(c.wage)}/wk</span></div>
+      <div className="kpi"><b>{c.manager}</b><span>Manager · season {c.season} ({seasonLabel(c.season)}){c.wage ? <> · {fmtMoney(c.wage)}/wk</> : null}</span></div>
       <div className="kpi"><b>{contracts.length}</b><span>Recorded contract end years</span></div>
     </div>
     {c.history.length > 0 && <>
@@ -577,7 +582,7 @@ function Search({ world, pick, openClub }: { world: World; pick: (p: Player) => 
   const lineups = useMemo(() => cachedLineups(world), [world])
   const youthIds = useMemo(() => new Set(world.youth.map(y => y.id)), [world])
   const [q, setQ] = useState(''); const [g, setG] = useState<'all' | 0 | 1>(0); const [pos, setPos] = useState('')
-  const [adv, setAdv] = useState(false); const [arch, setArch] = useState(''); const [role2, setRole2] = useState(''); const [roleLvl, setRoleLvl] = useState<'any' | '++'>('any'); const [tag, setTag] = useState(''); const [ovr, setOvr] = useState([40, 99]); const [pot, setPot] = useState([40, 99]); const [age, setAge] = useState([15, 45]); const [lg, setLg] = useState(-2); const [nat, setNat] = useState(''); const [page, setPage] = useState(0)
+  const [adv, setAdv] = useState(false); const [arch, setArch] = useState(''); const [role2, setRole2] = useState(''); const [roleLvl, setRoleLvl] = useState<'any' | '++'>('any'); const [tag, setTag] = useState(''); const [ovr, setOvr] = useState([40, 99]); const [pot, setPot] = useState([40, 99]); const [age, setAge] = useState([15, 45]); const [lg, setLg] = useState(-2); const [nat, setNat] = useState(''); const [gp, setGp] = useState(0); const [page, setPage] = useState(0)
   const specialLeagues = useMemo(() => new Set(world.leagues.filter(l => l.intl).map(l => l.id)), [world])
   // Squad-depth analysis runs over every player, so only do it when a depth filter or column is in use.
   const needDepth = adv || role !== 'all' || minAhead > 0
@@ -587,8 +592,8 @@ function Search({ world, pick, openClub }: { world: World; pick: (p: Player) => 
     const s = dq.trim().toLowerCase()
     return world.players.filter(p => !youthIds.has(p.id) &&
       (!contract || (p.contractUntil > 0 && p.contractUntil <= Number(contract))) && (!foot || p.foot === foot) && (!minGrowth || p.pot - p.ovr >= Number(minGrowth)) && (!minSkill || p.skill >= Number(minSkill)) && (!minWeak || p.weak >= Number(minWeak)) && (!fit || !p.injury) && (!notLoan || !p.onLoanFrom) &&
-      (!needDepth || opportunities.get(p.id)!.ahead.length >= minAhead) && (role === 'all' || (role === 'backup' && opportunities.get(p.id)!.blocked) || (role === 'best' && opportunities.get(p.id)!.rank !== null && (opportunities.get(p.id)!.slots ?? 0) > 0 && !opportunities.get(p.id)!.blocked) || (role === 'buried' && opportunities.get(p.id)!.blocked && opportunities.get(p.id)!.ahead.length >= 2) || (role === 'bench' && p.teamId >= 0 && ['SUB','RES'].includes(p.squadPos)) || (role === 'xi' && p.teamId >= 0 && inSavedXI(p))) && (g === 'all' || p.gender === g) && (!pos || (pos.startsWith('G:') ? matchesPos(p, pos) : includeSecondary ? p.positions.includes(pos) : p.pos === pos)) && p.ovr >= ovr[0] && p.ovr <= ovr[1] && p.pot >= pot[0] && p.pot <= pot[1] && p.age >= age[0] && p.age <= age[1] && (!arch || p.archetype.id === arch) && (!role2 || p.roles.some(r => r.name === role2 && (roleLvl === 'any' || r.level === '++'))) && (!tag || p.archetype.tags.includes(tag)) && (lg === -2 ? !specialLeagues.has(p.leagueId) && !p.isYouth && !p.isSpecial : p.leagueId === lg) && (!nat || p.nation === nat) && (!s || p.name.toLowerCase().includes(s) || p.team.toLowerCase().includes(s) || p.nation.toLowerCase().includes(s)))
-  }, [world, dq, g, pos, ovr, pot, age, arch, role2, roleLvl, tag, lg, nat, specialLeagues, role, contract, foot, minGrowth, minSkill, minWeak, fit, notLoan, depth, youthIds, opportunities, minAhead, includeSecondary])
+      (!needDepth || opportunities.get(p.id)!.ahead.length >= minAhead) && (role === 'all' || (role === 'backup' && opportunities.get(p.id)!.blocked) || (role === 'best' && opportunities.get(p.id)!.rank !== null && (opportunities.get(p.id)!.slots ?? 0) > 0 && !opportunities.get(p.id)!.blocked) || (role === 'buried' && opportunities.get(p.id)!.blocked && opportunities.get(p.id)!.ahead.length >= 2) || (role === 'bench' && p.teamId >= 0 && ['SUB','RES'].includes(p.squadPos)) || (role === 'xi' && p.teamId >= 0 && inSavedXI(p))) && (g === 'all' || p.gender === g) && (!pos || (pos.startsWith('G:') ? matchesPos(p, pos) : includeSecondary ? p.positions.includes(pos) : p.pos === pos)) && p.ovr >= ovr[0] && p.ovr <= ovr[1] && p.pot >= pot[0] && p.pot <= pot[1] && p.age >= age[0] && p.age <= age[1] && (!arch || p.archetype.id === arch) && (!role2 || p.roles.some(r => r.name === role2 && (roleLvl === 'any' || r.level === '++'))) && (!tag || p.archetype.tags.includes(tag)) && (lg === -2 ? !specialLeagues.has(p.leagueId) && !p.isYouth && !p.isSpecial : p.leagueId === lg) && (!nat || p.nation === nat) && (!gp || p.growthProfile === gp) && (!s || p.name.toLowerCase().includes(s) || p.team.toLowerCase().includes(s) || p.nation.toLowerCase().includes(s)))
+  }, [world, dq, g, pos, ovr, pot, age, arch, role2, roleLvl, tag, lg, nat, gp, specialLeagues, role, contract, foot, minGrowth, minSkill, minWeak, fit, notLoan, depth, youthIds, opportunities, minAhead, includeSecondary])
   const allTags = useMemo(() => Array.from(new Set(world.players.flatMap(p => p.archetype.tags))).sort(), [world])
   // Nationalities with player counts for the current gender, A–Z.
   const nations = useMemo(() => { const m = new Map<string, number>(); for (const p of world.players) if ((g === 'all' || p.gender === g) && !p.isSpecial && !p.isYouth) m.set(p.nation, (m.get(p.nation) ?? 0) + 1); return [...m].sort((a, b) => a[0].localeCompare(b[0])) }, [world, g])
@@ -611,6 +616,7 @@ function Search({ world, pick, openClub }: { world: World; pick: (p: Player) => 
       <select aria-label="Archetype" value={arch} onChange={e => setArch(e.target.value)}><option value="">Any archetype</option>{(Object.keys(GROUP_LABEL) as Group[]).map(g => <optgroup key={g} label={GROUP_LABEL[g]}>{ARCHETYPES.filter(x => x.group === g).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>)}</select>
       <select aria-label="Player role" value={role2} onChange={e => setRole2(e.target.value)}><option value="">Any role</option>{ROLE_NAMES.map(n => <option key={n}>{n}</option>)}</select>
       {role2 && <div className="seg"><button className={roleLvl === 'any' ? 'on' : ''} onClick={() => setRoleLvl('any')}>+ or ++</button><button className={roleLvl === '++' ? 'on' : ''} onClick={() => setRoleLvl('++')}>++ only</button></div>}
+      {world.version === 27 && <select aria-label="Growth profile" value={gp} onChange={e => setGp(+e.target.value)}><option value={0}>Any growth profile</option>{Object.entries(GROWTH_PROFILES).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}</select>}
       <select aria-label="Style tag" value={tag} onChange={e => setTag(e.target.value)}><option value="">Any style tag</option>{allTags.map(t => <option key={t}>{t}</option>)}</select>
       <span className="count">{sorted.length.toLocaleString()} players</span>
     </div>
@@ -626,7 +632,7 @@ function Search({ world, pick, openClub }: { world: World; pick: (p: Player) => 
       <label>Min skills<select value={minSkill} onChange={e => setMinSkill(e.target.value)}><option value="">Any</option>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}★</option>)}</select></label>
       <label>Min weak foot<select value={minWeak} onChange={e => setMinWeak(e.target.value)}><option value="">Any</option>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}★</option>)}</select></label>
       <label><input type="checkbox" checked={fit} onChange={e => setFit(e.target.checked)} /> Fit players only</label><label><input type="checkbox" checked={notLoan} onChange={e => setNotLoan(e.target.checked)} /> Exclude loan records</label>
-      <button className="btn" onClick={() => { setQ(''); setG('all'); setPos(''); setOvr([40,99]); setPot([40,99]); setLg(-2); setNat(''); setRole('all'); setContract(''); setFoot(''); setMinGrowth(''); setMinSkill(''); setMinWeak(''); setFit(false); setNotLoan(false); setIncludeSecondary(false); setSlotOverride(0); setMinAhead(0) }}>Reset filters</button>
+      <button className="btn" onClick={() => { setQ(''); setG('all'); setPos(''); setOvr([40,99]); setPot([40,99]); setLg(-2); setNat(''); setGp(0); setRole('all'); setContract(''); setFoot(''); setMinGrowth(''); setMinSkill(''); setMinWeak(''); setFit(false); setNotLoan(false); setIncludeSecondary(false); setSlotOverride(0); setMinAhead(0) }}>Reset filters</button>
     </div><p className="note">Primary positions only by default. Slot counts come from the club's saved XI; if none is recorded, pick a slot count. Equal OVR does not count as "ahead".</p></details>
     {!sorted.length && <p className="sub">No players match these filters.</p>}
     <Table className="tbl"><thead><tr><th className="num">#</th><th aria-label="Shortlist"></th><Th id="name" label="Player" /><Th id="nation" label="Nation" asc /><th>Pos</th><Th id="age" label="Age" num /><Th id="team" label="Club" /><Th id="rank" label="Rank" num /><th>Class</th><th>Archetype</th><Th id="ovr" label="OVR" num /><Th id="pot" label="POT" num /><Th id="value" label="Value" num /><Th id="contractUntil" label="Contract" num />{showDepth && <><th>Starting opportunity</th><th>Players ahead at this position</th></>}</tr></thead><tbody>
@@ -690,11 +696,16 @@ function PlayerModal({ p, world, close, openClub, gameId, refresh }: { gameId: s
         <div className="facts">
           <div className="standing"><span>Standing</span><b><ClassTag p={p} /> {p.rank ? <span className="dim">#{p.rank} {p.gender ? "women's " : ''}{GROUP_LONG[rankGroupOf(p.pos)].toLowerCase()} in the world{was?.rk != null && was.rk !== p.rank ? <> <span className={'trend ' + (p.rank < was.rk ? 'up' : 'down')}>{p.rank < was.rk ? '▲' : '▼'}{Math.abs(p.rank - was.rk)}</span></> : null} · #{p.rankPos} {POS_LONG[p.pos] ?? p.pos} · #{p.rankLeague} in league</span> : ''}</b></div><div><span>Age</span><b>{p.age} · {p.birth}</b></div><div><span>Positions</span><b>{p.positions.join(', ')}</b></div><div><span>At club since</span><b>{p.joinedLabel} <span className="dim">· {p.tenure}</span></b></div><div><span>Squad role</span><b>{p.squadPos}{p.jersey ? ` · #${p.jersey}` : ''}</b></div>
           <div><span>Estimated value</span><b>{fmtMoney(p.value)} <Delta now={p.value} was={was?.v} money /></b></div>{was && <div><span>Since {prev!.label}</span><b>OVR {was.ovr}→{p.ovr} · POT {was.pot}→{p.pot}{was.rk ? <> · rank #{was.rk}→#{p.rank}</> : null}{was.t !== p.teamId && <> · from {was.team}</>}</b></div>}<div><span>Wage</span><b>{p.wage != null ? fmtMoney(p.wage) + ' / wk' : 'Not in save'}</b></div><div><span>Contract until</span><b>{p.contractUntil || '–'}</b></div>
-          <div><span>Foot · skill · weak foot</span><b>{p.foot} · {p.skill}★ · {p.weak}★</b></div><div><span>Height · weight</span><b>{p.height} cm · {p.weight} kg</b></div><div><span>League goals</span><b>{p.leagueGoals}{p.injury > 0 ? ' · currently injured' : ''}</b></div>
+          {world.version === 27 && <>
+            {p.growthProfile > 0 && <div title={GROWTH_PROFILES[p.growthProfile]?.blurb}><span>Growth profile <em className="likely">likely</em></span><b>{GROWTH_PROFILES[p.growthProfile]?.name ?? `Profile ${p.growthProfile}`}</b></div>}
+            {p.releaseClause > 0 && <div><span>Release clause</span><b>{fmtMoney(p.releaseClause)}{p.value ? <small className="dim"> · {(p.releaseClause / p.value).toFixed(1)}× value</small> : null}</b></div>}
+          </>}
+          <div><span>Foot · skill · weak foot</span><b>{p.foot} · {p.skill}★ · {p.weak}★</b></div><div><span>Height · weight</span><b>{p.height} cm · {p.weight} kg</b></div>{world.version !== 27 ? <div><span>League goals</span><b>{p.leagueGoals}{p.injury > 0 ? ' · currently injured' : ''}</b></div> : p.injury > 0 ? <div><span>Fitness</span><b>Currently injured</b></div> : null}
         </div>
       </div>
     </div>
 
+    {p.recentRatings && <RecentRatings r={p.recentRatings} />}
     <div className="face">{Object.entries(face).map(([k, v]) => <div key={k}><b>{v}</b><span>{k}</span></div>)}</div>
     <div className="arch">
       <div className="arch-main"><span className="arch-kicker">Archetype · {GROUP_LABEL[p.archetype.group]}</span><b>{p.archetype.roleLabel ?? p.archetype.label}</b>
@@ -708,6 +719,13 @@ function PlayerModal({ p, world, close, openClub, gameId, refresh }: { gameId: s
     <Timeline id={p.id} gameId={gameId} refresh={refresh} />
     {!p.known && <p className="sub" style={{ marginTop: 16 }}>This player's name ID isn't in the bundled name pool. Player ID {p.id}. Click the pencil to set a name; it's remembered in this browser{world.career.club ? '' : ''}.</p>}
   </div></div>
+}
+
+function RecentRatings({ r }: { r: number[] }) {
+  const avg = r.reduce((a, b) => a + b, 0) / r.length
+  const tone = (x: number) => x >= 8 ? 'hi' : x >= 7 ? 'ok' : x >= 6 ? 'mid' : 'lo'
+  return <div className="recent"><span className="arch-kicker">Last 10 match ratings · average <b className={'rr ' + tone(avg)}>{avg.toFixed(2)}</b></span>
+    <div className="rr-row">{r.map((x, i) => <span key={i} className={'rr ' + tone(x)} style={{ ['--h' as string]: `${Math.max(8, (x - 4) / 6 * 100)}%` }}><i />{x.toFixed(1)}</span>)}</div></div>
 }
 
 function HistoryPosition({season,team,league,recorded,currentSeason,history,game,onSave}: {season:number;team:number;league:number;recorded:number;currentSeason:number;history:HistoryFinish[];game:Game|null;onSave:(key:string,position:number|null)=>Promise<void>}) {

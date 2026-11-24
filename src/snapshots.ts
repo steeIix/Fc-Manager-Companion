@@ -3,6 +3,8 @@ export interface PSnap { id: number; n: string; ovr: number; pot: number; age: n
 /** ovr = the game's stored rating; cr = Companion squad rating (saves from v30 on). */
 export interface TSnap { id: number; n: string; ovr: number; v: number; lg: string; cr?: number; rk?: number }
 export interface Snapshot {
+  /** Game version of the save (26 when missing). */
+  ver?: number
   events?: { p: number; f: number; t: number; d: number; k: string }[]; order?: number; history?: HistoryFinish[]; id: string; gameId?: string; label: string; fileName: string; savedAt: number; asOf: number; season: number; manager: string; clubId: number; club: string; players: PSnap[]; teams: TSnap[] }
 export type SnapMeta = Omit<Snapshot, 'players' | 'teams'> & { playerCount: number }
 export interface HistoryFinish { season: number; team: number; league: number; position: number; completed: boolean }
@@ -42,7 +44,7 @@ export async function transact<T>(stores: string[], mode: IDBTransactionMode, wo
 const tx = <T,>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>) => transact([store], mode, t => work(t.objectStore(store)))
 export function fromWorld(w: World, fileName: string, gameId = 'legacy'): Snapshot {
   const c = w.career
-  return { id: crypto.randomUUID(), gameId, label: '', fileName, savedAt: Date.now(), asOf: c.asOf.getTime(), season: c.season, manager: c.manager, clubId: c.clubId, club: c.club?.name ?? '',
+  return { id: crypto.randomUUID(), ver: w.version, gameId, label: '', fileName, savedAt: Date.now(), asOf: c.asOf.getTime(), season: c.season, manager: c.manager, clubId: c.clubId, club: c.club?.name ?? '',
     events: w.events.map(e => ({ p: e.playerId, f: e.fromId, t: e.toId, d: e.date, k: e.kind })),
     players: w.players.map(p => ({ id: p.id, n: p.name, ovr: p.ovr, pot: p.pot, age: p.age, birth: p.birth, contract: p.contractUntil || null, pos: p.pos, t: p.teamId, team: p.team, v: p.value, g: p.gender, ar: p.archetype.label, rk: p.rank })),
     history: c.history.map(h => ({ season: Number(h.season), team: Number(h.teamid), league: Number(h.leagueid), position: Number(h.tableposition), completed: Number(h.season) < c.season })),

@@ -55,6 +55,8 @@ export type ValueModel = { ovrMin: number; ovr: number[]; ageMin: number; age: n
 
 export interface Player {
   isFreeAgent: boolean; isSpecial: boolean; isYouth: boolean   // free-agent pool; icons / 5v5 / Look Book placeholders; academy squads
+  /** FC 27: growth profile 1–6 (0 = unknown), release clause (0 = none), last ten match ratings (your squad only). */
+  growthProfile: number; releaseClause: number; recentRatings: number[] | null
   id: number; name: string; fullName: string; shortName: string; known: boolean; gender: number
   ovr: number; pot: number; age: number; birth: string; nationality: number; nation: string
   pos: string; positions: string[]; foot: string; skill: number; weak: number; height: number; weight: number
@@ -87,7 +89,7 @@ export interface Career {
 }
 export interface YouthPlayer { id: number; name: string; player?: Player; months: number | null; variance: number | null; swing: number | null; tier: number | null; raw: Row }
 export interface TransferEvent { playerId: number; fromId: number; toId: number; date: number; kind: 'transfer' | 'intlRetirement' }
-export interface World { events: TransferEvent[]; youth: YouthPlayer[]; scouts: Row[]; players: Player[]; teams: Team[]; leagues: League[]; career: Career; playerById: Map<number, Player>; teamById: Map<number, Team> }
+export interface World { version: 26 | 27; title: string; events: TransferEvent[]; youth: YouthPlayer[]; scouts: Row[]; players: Player[]; teams: Team[]; leagues: League[]; career: Career; playerById: Map<number, Player>; teamById: Map<number, Team> }
 
 const ATTR_KEYS = ['acceleration','sprintspeed','positioning','finishing','shotpower','longshots','volleys','penalties','vision','crossing','freekickaccuracy','shortpassing','longpassing','curve','dribbling','agility','balance','reactions','ballcontrol','composure','interceptions','headingaccuracy','defensiveawareness','standingtackle','slidingtackle','jumping','stamina','strength','aggression','gkdiving','gkhandling','gkkicking','gkpositioning','gkreflexes']
 export const ATTR_GROUPS: [string, string[]][] = [
@@ -141,7 +143,10 @@ export function fmtMoney(v: number | null | undefined) {
 
 const wavg = (r: Row, w: [string, number][]) => Math.round(w.reduce((s, [k, x]) => s + (r[k] as number) * x, 0))
 
-export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Record<string, string>, vm: ValueModel, overrides: Record<string, string> = {}): World {
+/** Extra inputs for newer games. FC 27: names by real player id, recent match ratings from the save's form section. */
+export interface BuildOptions { version?: 26 | 27; names27?: Record<string, string>; recentRatings?: Map<number, number[]>; title?: string }
+export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Record<string, string>, vm: ValueModel, overrides: Record<string, string> = {}, opts: BuildOptions = {}): World {
+  const fc27 = opts.version === 27
   const dc = new Map<number, string>(); for (const r of t.dcplayernames ?? []) dc.set(r.nameid as number, r.name as string)
   const edited = new Map<number, Row>(); for (const r of t.editedplayernames ?? []) edited.set(r.playerid as number, r)
   const intlLeague = new Set<number>(); for (const r of t.leagues ?? []) if ((r.isinternationalleague as number) === 1 || /international/i.test(r.leaguename as string)) intlLeague.add(r.leagueid as number)
@@ -191,6 +196,12 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
     teams.push(tm); teamById.set(tm.id, tm)
   }
 
+  if (fc27) {
+    // FC 27's stored table position and matches-played don't track the results; derive them from W/D/L, points and goals.
+    const byLeague = new Map<number, Team[]>()
+    for (const tm of teams) { tm.played = tm.w + tm.d + tm.l; if (tm.leagueId >= 0) (byLeague.get(tm.leagueId) ?? byLeague.set(tm.leagueId, []).get(tm.leagueId)!).push(tm) }
+    for (const lt of byLeague.values()) if (lt.some(x => x.played)) lt.sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf || a.id - b.id).forEach((x, i) => { x.tablePos = i + 1 })
+  }
   const players: Player[] = []
   const playerById = new Map<number, Player>()
   for (const r of t.players ?? []) {
@@ -201,7 +212,10 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
     let last = ed?.surname as string || dc.get(L) || names.last[L] || ''
     let common = ed?.commonname as string || (C ? dc.get(C) || names.common[C] || '' : '')
     let known = true, name: string, shortName: string
+    if (fc27) { first = ''; last = ''; common = '' } // FC 27 renumbered the name tables; use names by player id
+    const byId27 = fc27 ? (opts.names27?.[String(id)] ?? names.byId[id]) : undefined
     if (overrides[String(id)]) { name = shortName = overrides[String(id)]; first = ''; last = ''; common = name }
+    else if (byId27) { name = shortName = byId27; common = byId27 }
     else if (common) { name = common; shortName = common }
     else if (last) { name = (first ? first.split(' ')[0] + ' ' : '') + last; shortName = (first ? first[0] + '. ' : '') + last }
     else if (names.byId[id]) { name = shortName = names.byId[id] }
@@ -237,7 +251,8 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
       jersey: lk ? (lk.jerseynumber as number) : 0, nationalTeam: natLink.has(id) ? (teamById.get(natLink.get(id)!.teamid as number)?.name ?? null) : null, squadPos: lk ? (POS[lk.position as number] ?? '?') : '—', injury: lk ? (lk.injury as number) : 0,
       joined: lilianToDate(r.playerjointeamdate as number), joinedLabel: fmtDate(lilianToDate(r.playerjointeamdate as number)), tenure: tenureOf(lilianToDate(r.playerjointeamdate as number), asOf),
       contractUntil: r.contractvaliduntil as number, value: estimateValue(vm, ovr, age, pot, isGK ? 'GK' : posGroup(pos)),
-      wage: ct ? (ct.wage as number) : null,
+      wage: ct ? (ct.wage as number) : fc27 && (r.wage as number) > 0 ? (r.wage as number) : null,
+      growthProfile: fc27 ? (r.growthprofile as number) || 0 : 0, releaseClause: fc27 ? (r.releaseclause as number) || 0 : 0, recentRatings: opts.recentRatings?.get(id) ?? null,
       onLoanFrom: lo ? (teamById.get(lo.teamidloanedfrom as number)?.name ?? 'Unknown club') : null, loanEnd: lo ? fmtDate(lilianToDate(lo.loandateend as number)) : null,
       isFreeAgent: false, isSpecial: false, isYouth: false, face, gk, attrs, roles: decodeRoles([1, 2, 3, 4, 5].map(i => r[`role${i}`] as number)), archetype: null as unknown as ArchetypeResult, rank: 0, rankPos: 0, rankLeague: 0, classification: null as unknown as Classification, leagueApps: lk ? (lk.leagueappearances as number) : 0, leagueGoals: lk ? (lk.leaguegoals as number) : 0, form: lk ? (lk.form as number) : 0,
     }
@@ -296,7 +311,13 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
   }
   leagues.sort((a, b) => Number(a.intl) - Number(b.intl) || b.avgOvr - a.avgOvr)
 
-  const u = (t.career_users ?? [])[0] ?? {}
+  let u: Row = (t.career_users ?? [])[0] ?? {}
+  if (!t.career_users?.length) {
+    // FC 27 keeps the career outside the database; the user's manager is the manager row with id 9999.
+    const m = (t.manager ?? []).find(r => r.managerid === 9999)
+    if (m) u = { clubteamid: m.teamid, firstname: m.firstname, surname: m.surname, commonname: m.commonname, usertype: 0, wage: 0,
+      seasoncount: Math.max(1, (asOf.getUTCMonth() >= 6 ? asOf.getUTCFullYear() : asOf.getUTCFullYear() - 1) - 2025) }
+  }
   const club = teamById.get(u.clubteamid as number)
   const mode: Career['mode'] = (u.usertype as number) === 1 ? 'player' : 'manager'
   // A player career stores your name, club and wage in career_users but not your player ID.
@@ -355,5 +376,5 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
     playerId: r.player1id as number, fromId: r.team1id as number, toId: (r.eventid === 5 ? r.team2id : -1) as number,
     date: r.eventdate as number, kind: (r.eventid === 5 ? 'transfer' : 'intlRetirement') as 'transfer' | 'intlRetirement',
   })).sort((a, b) => b.date - a.date)
-  return { events, players, teams, leagues, career, playerById, teamById, youth, scouts: t.career_scouts ?? [] }
+  return { version: fc27 ? 27 : 26, title: opts.title ?? "", events, players, teams, leagues, career, playerById, teamById, youth, scouts: t.career_scouts ?? [] }
 }

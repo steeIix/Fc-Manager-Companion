@@ -692,3 +692,16 @@ h1 .pencil { font-size: 14px; padding: 3px 7px; margin: 0 8px 0 0; vertical-alig
 @media (min-width: 901px) { .rail { overflow-y: auto; overscroll-behavior: contain; } }
 .rail .toggles { display: flex; gap: 14px; flex-wrap: wrap; }
 .rail .toggles .logo-toggle { margin-bottom: 0; }
+
+/* v35 — FC 27 */
+.gbadge { display: inline-block; padding: 0 5px; border: 1px solid var(--club); color: var(--rail-fg); border-radius: 3px; font-size: 9.5px; letter-spacing: .08em; }
+em.likely { font-style: normal; font-size: 9px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-left: 4px; }
+.recent { margin: 18px 0 4px; }
+.rr-row { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; align-items: end; height: 92px; margin-top: 10px; }
+.rr-row .rr { position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rr-row .rr i { display: block; width: 100%; height: var(--h); border-radius: 4px 4px 0 0; margin-bottom: 4px; background: currentColor; opacity: .85; animation: fcRise .45s var(--ease) both; transform-origin: bottom; }
+@keyframes fcRise { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+.rr.hi { color: #1f9d55; } .rr.ok { color: #6aa84f; } .rr.mid { color: #c9a227; } .rr.lo { color: #d0503c; }
+[data-theme=dark] .rr.hi { color: #4fc389; } [data-theme=dark] .rr.ok { color: #9ccf7a; } [data-theme=dark] .rr.mid { color: #e2bf4c; } [data-theme=dark] .rr.lo { color: #ff7b6b; }
+.recent .arch-kicker b.rr { font-size: 13px; }
+.modal .recent { margin: 20px 28px 8px; }
