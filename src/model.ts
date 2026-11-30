@@ -144,7 +144,9 @@ export function fmtMoney(v: number | null | undefined) {
 const wavg = (r: Row, w: [string, number][]) => Math.round(w.reduce((s, [k, x]) => s + (r[k] as number) * x, 0))
 
 /** Extra inputs for newer games. FC 27: names by real player id, recent match ratings from the save's form section. */
-export interface BuildOptions { version?: 26 | 27; names27?: Record<string, string>; recentRatings?: Map<number, number[]>; title?: string }
+export interface BuildOptions { version?: 26 | 27; names27?: Record<string, string>; recentRatings?: Map<number, number[]>; title?: string
+  /** The in-game date as yyyymmdd when the save states it directly (FC 27). */
+  today?: number }
 export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Record<string, string>, vm: ValueModel, overrides: Record<string, string> = {}, opts: BuildOptions = {}): World {
   const fc27 = opts.version === 27
   const dc = new Map<number, string>(); for (const r of t.dcplayernames ?? []) dc.set(r.nameid as number, r.name as string)
@@ -169,6 +171,7 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
   let latest = ev
   const cap = ev ? ev + 100 : 21000000 // ~1 month in yyyymmdd arithmetic
   for (const r of t.career_playercontract ?? []) for (const k of ['last_status_change_date', 'contract_date']) { const x = dv(r[k]); if (x <= cap) latest = Math.max(latest, x) }
+  if (opts.today) latest = opts.today
   const asOf = latest ? yyyymmdd(latest) : new Date()
   const loans = new Map<number, Row>()
   for (const r of t.playerloans ?? []) if (Number(r.teamidloanedfrom) > 0 && link.has(Number(r.playerid)) && Number(link.get(Number(r.playerid))!.teamid) !== Number(r.teamidloanedfrom) && lilianToDate(r.loandateend as number) >= asOf) loans.set(Number(r.playerid), r)

@@ -52,3 +52,18 @@ export function readRecentRatings(u: Unpacked, ids: Set<number>): Map<number, nu
   }
   return out
 }
+
+/**
+ * The career's current date. FC 27 keeps few news events (none at all right after a season rollover),
+ * so the date comes from the "mrdp" section, which starts with the in-game day as yyyymmdd (u32, after
+ * a presence byte). Checked on three saves: 30 May 2027, 14 Jun 2027 and 29 Jun 2031.
+ */
+export function readCareerDate(u: Unpacked): number | null {
+  const ok = (v: number) => v >= 20200101 && v <= 20601231 && v % 100 >= 1 && v % 100 <= 31 && Math.floor(v / 100) % 100 >= 1 && Math.floor(v / 100) % 100 <= 12
+  const d = new Uint8Array(u.data), dv = new DataView(u.data)
+  for (const tag of ['mrdp', 'mkst']) {
+    const s = u.sections.get(tag); if (!s) continue
+    for (let p = s[0] + 6; p + 5 <= Math.min(s[1], s[0] + 48); p++) if (d[p] === 1 && ok(dv.getUint32(p + 1, true))) return dv.getUint32(p + 1, true)
+  }
+  return null
+}

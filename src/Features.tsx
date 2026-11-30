@@ -1,7 +1,9 @@
 import { Table } from './Table'
 import { useEffect, useMemo, useState } from 'react'
 import {  type Player, type World } from './model'
-import { snapshotTitle, allSnapshots, snapPlayer, storedFileIds, dropSavedFiles, exportGame, getSavedFile, importGame, listGames, listSnapshots, saveGame, type Game, type Snapshot, type SnapMeta } from './snapshots'
+import { snapshotTitle, allSnapshots, snapPlayer, storedFileIds, dropSavedFiles, exportGame, getSavedFile, importGame, listGames, listSnapshots, saveGame, saveSnapshot, getSnapshot, fromWorld, type Game, type Snapshot, type SnapMeta } from './snapshots'
+import { buildInWorker } from './loader'
+import { loadOverrides } from './names'
 import { assignXI, FORMATIONS, rankedOptions } from './planning'
 
 export function Games({ active, onSelect, onLoad, refresh }: { active: Game | null; onSelect: (g: Game) => void; onLoad: (f: File, id: string | undefined, g: Game) => Promise<void>; refresh: number }) {
@@ -15,6 +17,20 @@ export function Games({ active, onSelect, onLoad, refresh }: { active: Game | nu
   // Storage: each save keeps its original 15 MB file so it can be reopened; older ones can be trimmed.
   const [files, setFiles] = useState<Set<string>>(new Set()), [usage, setUsage] = useState<{ usage?: number; quota?: number }>({}), [storeTick, setStoreTick] = useState(0)
   useEffect(() => { let live = true; storedFileIds().then(f => { if (live) setFiles(f) }).catch(() => {}); navigator.storage?.estimate?.().then(e => { if (live) setUsage(e) }).catch(() => {}); return () => { live = false } }, [active, refresh, storeTick])
+  // Re-read every stored save with the current decoder (fixes seasons, dates and ratings stored by older versions).
+  const [reread, setReread] = useState('')
+  async function rereadAll() {
+    const todo = snaps.filter(x => files.has(x.id))
+    for (let i = 0; i < todo.length; i++) {
+      const m = todo[i]; setReread(`Re-reading ${snapshotTitle(m)} (${i + 1} of ${todo.length})…`)
+      const f = await getSavedFile(m.id), old = await getSnapshot(m.id); if (!f || !old) continue
+      const job = buildInWorker(f.data, loadOverrides(), () => {}); if (!job) throw new Error('This browser cannot run the save reader in the background.')
+      const w = await job
+      await saveSnapshot({ ...fromWorld(w, old.fileName, old.gameId), id: old.id, order: old.order, label: old.label, savedAt: old.savedAt })
+    }
+    setReread(''); setStoreTick(x => x + 1)
+    if (active) setSnaps(await listSnapshots(active.id))
+  }
   const mb = (b?: number) => b == null ? '?' : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`
   const withFile = snaps.filter(s => files.has(s.id)), keep = 3
   const trimmable = withFile.slice(0, Math.max(0, withFile.length - keep))
@@ -30,7 +46,8 @@ export function Games({ active, onSelect, onLoad, refresh }: { active: Game | nu
     {busy && <p role="status">Working…</p>}{err && <p className="err" role="alert">{err}</p>}
     {active && <><h2>Saved files in {active.name}</h2>{!snaps.length ? <p className="sub">No saves yet. Use Import save to add a CmMgr file from %LOCALAPPDATA%\EA SPORTS FC 26\settings.</p> : <Table className="tbl"><thead><tr><th>Snapshot</th><th>Career season</th><th>Club</th><th>Open</th></tr></thead><tbody>{snaps.map(s => <tr key={s.id}><td>{snapshotTitle(s)}<small className="date-source">{s.fileName}{files.size && !files.has(s.id) ? ' · file removed' : ''}</small></td><td>Season {s.season}</td><td>{s.club}</td><td><button className="btn" disabled={busy || (files.size > 0 && !files.has(s.id))} title={files.size > 0 && !files.has(s.id) ? 'The original file was removed to save space; import it again to reopen this save.' : undefined} onClick={() => run(async () => { const f = await getSavedFile(s.id); if (!f) throw new Error('This older snapshot has no saved file attached. Re-open the original FC save to enable full browsing. Its comparison data is still available.'); await onLoad(new File([f.data], f.name), s.id, active) })}>Load save</button></td></tr>)}</tbody></Table>}</>}
     {active && <div className="storage-box"><div><b>{mb(usage.usage)}</b> used by the Companion in this browser{usage.quota ? <span className="dim"> · {mb(usage.quota)} available to it</span> : null}<br /><span className="dim">{withFile.length} of {snaps.length} saves in this game keep their original file (about 15 MB each) so they can be reopened. Comparisons, trends and transfer history only need the snapshot data.</span></div>
-      {trimmable.length > 0 && <button className="btn" disabled={busy} onClick={() => { if (window.confirm(`Remove the stored FC files of the ${trimmable.length} oldest save${trimmable.length === 1 ? '' : 's'}? Their snapshot data stays for comparisons and trends, but you won't be able to reopen them in full without importing the file again.`)) run(async () => { await dropSavedFiles(trimmable.map(s => s.id)); setStoreTick(x => x + 1) }) }}>Free up ~{trimmable.length * 15} MB — keep files for the latest {keep} saves</button>}</div>}
+      <div className="storage-actions"><button className="btn" disabled={busy || !withFile.length} title="Decode every stored save again with this version of the app" onClick={() => run(rereadAll)}>{reread || 'Re-read saved files'}</button>
+      {trimmable.length > 0 && <button className="btn" disabled={busy} onClick={() => { if (window.confirm(`Remove the stored FC files of the ${trimmable.length} oldest save${trimmable.length === 1 ? '' : 's'}? Their snapshot data stays for comparisons and trends, but you won't be able to reopen them in full without importing the file again.`)) run(async () => { await dropSavedFiles(trimmable.map(s => s.id)); setStoreTick(x => x + 1) }) }}>Free up ~{trimmable.length * 15} MB — keep files for the latest {keep} saves</button>}</div></div>}
     <p className="note">Exports include original FC save files, snapshot history and shortlist. Import creates a separate game, preserving existing games. Save numbers follow the order you added them. Original save files are kept, so you can reopen any of them later.</p>
   </section>
 }

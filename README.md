@@ -233,3 +233,10 @@ FC 27 career saves open alongside FC 26 ones; the rail shows which game the save
   - player-career detection.
   These live in FC 27's new section formats and still need decoding. The league-goals field is hidden because FC 27 doesn't update it after a Live Start.
 - **Games:** FC 26 and FC 27 saves don't share IDs or seasons, so importing one into a game that holds the other asks first.
+
+### FC 27 date and season (v36)
+
+- **The problem:** FC 27 keeps very few news events, and right after a season rollover it keeps none. The date used to fall back to *today*, so a 2031 save showed "Season 1 (2026/27)".
+- **The date:** it is now read from the save itself. The `mrdp` section starts with the in-game day as a yyyymmdd number (`readCareerDate` in `src/fc27.ts`). Checked on three saves: 30 May 2027, 14 Jun 2027 and 29 Jun 2031.
+- **The season:** it follows from the date. The season turns over on 1 July, and season 1 is 2026/27.
+- **Fixing older saves:** Games & saves has **Re-read saved files**, which decodes every stored save again with the current version. That fixes saves that were stored with the wrong date or season.

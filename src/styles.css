@@ -705,3 +705,4 @@ em.likely { font-style: normal; font-size: 9px; letter-spacing: .1em; text-trans
 [data-theme=dark] .rr.hi { color: #4fc389; } [data-theme=dark] .rr.ok { color: #9ccf7a; } [data-theme=dark] .rr.mid { color: #e2bf4c; } [data-theme=dark] .rr.lo { color: #ff7b6b; }
 .recent .arch-kicker b.rr { font-size: 13px; }
 .modal .recent { margin: 20px 28px 8px; }
+.storage-actions { display: flex; flex-wrap: wrap; gap: 8px; }
