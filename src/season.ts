@@ -1,5 +1,6 @@
 // Seasons: one record per season per game (stats, tables, finals, managers), and the awards built from it.
 import type { World } from './model'
+import { packCups, type PackedCup } from './fc27comps'
 import type { Competition } from './fc27stats'
 import { seasonLabel } from './model'
 
@@ -9,6 +10,8 @@ export interface SeasonRec {
   key: string; asOf: number; comps: Competition[]; stats: number[]
   tables: { league: number; name: string; rows: number[] }[]   // rows: team, w, d, l, gf, ga, pts (7 per club, in table order)
   finals: Final[]; managers: [number, string][]
+  /** Cups and European competitions: stages, tables and ties (FC 27 saves from v39 on). */
+  cups?: PackedCup[]
 }
 export interface SRow { pid: number; team: number; comp: number; apps: number; goals: number; assists: number; cs: number; yellows: number; reds: number; rsum: number; rated: number }
 export interface TableRow { team: number; pos: number; w: number; d: number; l: number; gf: number; ga: number; pts: number; p: number }
@@ -30,7 +33,7 @@ export function recFromWorld(w: World): SeasonRec {
     league: l.id, name: l.name,
     rows: l.teams.slice().sort((a, b) => (a.tablePos || 99) - (b.tablePos || 99)).flatMap(t => [t.id, t.w, t.d, t.l, t.gf, t.ga, t.points]),
   }))
-  return { key: seasonKeyOf(w), asOf: w.career.asOf.getTime(), comps: [...w.competitions.values()], stats, tables, finals: w.finals ?? [], managers: [...(w.managers ?? new Map()).entries()] }
+  return { key: seasonKeyOf(w), asOf: w.career.asOf.getTime(), comps: [...w.competitions.values()], stats, tables, finals: w.finals ?? [], managers: [...(w.managers ?? new Map()).entries()], cups: packCups(w.cups ?? []) }
 }
 
 export function rowsOf(rec: SeasonRec): SRow[] {
@@ -75,17 +78,35 @@ export function zoneOf(leagueName: string, pos: number, size: number): Zone | nu
 export interface Ranked { pid: number; team: number; score: number; value: string; detail?: string[] }
 export interface TeamRanked { team: number; score: number; value: string; detail: string[]; manager?: string }
 export interface LeagueAwards { comp: Competition; leagueId: number; champion?: number; finished: boolean; pots: Ranked[]; boot: Ranked[]; playmaker: Ranked[]; glove: Ranked[]; young: Ranked[] }
-export interface SeasonAwards { leagues: LeagueAwards[]; ballon: Ranked[]; kopa: Ranked[]; yashin: Ranked[]; muller: Ranked[]; cruyff: TeamRanked[]; club: TeamRanked[]; uclWinner?: number }
+/** Award races for a European competition (and the other continental cups with player stats). */
+export interface CupAwards { comp: Competition; final?: Final; best: Ranked[]; boot: Ranked[]; playmaker: Ranked[]; glove: Ranked[]; young: Ranked[] }
+export interface SeasonAwards { europe: CupAwards[]; leagues: LeagueAwards[]; ballon: Ranked[]; kopa: Ranked[]; yashin: Ranked[]; muller: Ranked[]; cruyff: TeamRanked[]; club: TeamRanked[]; uclWinner?: number }
 
 /** Kiarika Career Mode Overhaul (FC 27 v1.2) Ballon d'Or bonuses. */
+/**
+ * Ballon d'Or bonuses, after the KIARIKA Career Mode Overhaul (league title, Champions League, top scorer, top
+ * assists) but stricter: league bonuses scale with the league's strength and reputation, and only the Golden
+ * Boot and assist winners get the full bonus (the runner-up gets a quarter).
+ */
+export const BALLON = { ucl: 35, title: 25, boot: 45, playmaker: 40, runnerUp: 0.25, intl: 25 }
+/** Kept for older references: the KIARIKA base values. */
 export const KIARIKA = { ucl: 35, league: 30, top1: 45, top2: 28, ast1: 40, ast2: 25 }
 
-/** How much a league's results weigh for Club and Coach of the Year (1 = the big five). */
+export const WOMEN = /WSL|Women|Femenin|Frauen|Fémin|NWSL/i
+/** League strength and reputation, 1 = Premier League. Used for the Ballon d'Or and Club/Coach of the Year. */
+export const LEAGUE_STRENGTH: [RegExp, number, string][] = [
+  [/England Premier League/, 1, 'Premier League'],
+  [/Spain Primera/, 0.85, 'LaLiga'],
+  [/Italy Serie A|Germany 1\. Bundesliga/, 0.75, 'Serie A, Bundesliga'],
+  [/France Ligue 1/, 0.65, 'Ligue 1'],
+  [/Portugal|Holland|Netherlands/, 0.45, 'Portugal, Netherlands'],
+  [/England Championship/, 0.3, 'Championship'],
+  [/Belgium|Turkey|Saudi|Brazil|Argentina|Scotland|Mexico|USA|MLS/, 0.3, 'Belgium, Turkey, Saudi, Scotland, the Americas'],
+  [/Segunda|Serie B|2\. Bundesliga|Ligue 2|League One|League Two|3\. Liga|\((2|3|4)\)$/, 0.12, 'second tiers and below'],
+]
 export function leagueWeight(name: string): number {
-  const tier = Number(name.match(/\((\d)\)$/)?.[1] ?? 1)
-  const big5 = /England|Spain|Italy|Germany|France/.test(name)
-  if (tier === 1) return big5 ? 1 : /Holland|Portugal/.test(name) ? 0.7 : /Belgium|Turkey|Scotland|Saudi|Brazil|Argentina|Mexico|USA|MLS/.test(name) ? 0.55 : 0.4
-  return tier === 2 && big5 ? 0.35 : 0.2
+  for (const [re, w] of LEAGUE_STRENGTH) if (re.test(name)) return w
+  return 0.22   // other top flights
 }
 
 export function computeAwards(rec: SeasonRec, people: Map<number, Person>): SeasonAwards {
@@ -130,22 +151,56 @@ export function computeAwards(rec: SeasonRec, people: Map<number, Person>): Seas
   const ballon: Ranked[] = []
   const byPid = new Map<number, SRow[]>(); for (const r of rows) (byPid.get(r.pid) ?? byPid.set(r.pid, []).get(r.pid)!).push(r)
   const intlFinals = finalOf(c => c.kind === 'international')
+  // The Ballon d'Or and its side trophies are the men's: leave out players of women's clubs.
+  const womenTeams = new Set<number>(); for (const tb of rec.tables) if (WOMEN.test(tb.name)) for (const r of tableOf(rec, tb.league)) womenTeams.add(r.team)
+  for (const c of rec.comps) if (/Women/i.test(c.name)) for (const r of rows) if (r.comp === c.id) womenTeams.add(r.team)
+  for (const [pid, t] of [...tot]) if (womenTeams.has(t.team)) tot.delete(pid)
+  // Strength of a stat line: its league; European cups by tier; domestic cups half the club's league; World Cup/Euro full.
+  const teamLeague = new Map<number, number>(); for (const tb of rec.tables) { const w = leagueWeight(tb.name); for (const r of tableOf(rec, tb.league)) teamLeague.set(r.team, w) }
+  const rowWeight = (r: SRow) => { const c = comps.get(r.comp); if (!c) return 0.3
+    if (c.kind === 'league') return leagueWeight(c.name)
+    if (c.kind === 'international') return 1
+    if (c.kind === 'continental') return c.name === 'UEFA Champions League' ? 1 : /Europa League/.test(c.name) ? 0.6 : /Conference/.test(c.name) ? 0.4 : 0.5
+    return 0.5 * (teamLeague.get(r.team) ?? 0.3) }
+  // How much of a team's success was his: share of the team's games, times impact (rating, or share of the
+  // team's goals and assists, or a keeper's clean-sheet rate). 1 = a key player; a squad player gets a fraction.
+  const teamComp = new Map<string, { games: number; goals: number }>()
+  for (const r of rows) { const key = r.team + ':' + r.comp, x = teamComp.get(key) ?? teamComp.set(key, { games: 0, goals: 0 }).get(key)!; x.games = Math.max(x.games, r.apps); x.goals += r.goals }
+  const clamp = (v: number) => Math.max(0, Math.min(1, v))
+  const keyFactor = (r: SRow) => {
+    const tc = teamComp.get(r.team + ':' + r.comp); if (!tc || !tc.games) return 0
+    const share = clamp(r.apps / tc.games / 0.75), avg = r.rated ? r.rsum / r.rated / 10 : 6.5
+    const impact = Math.max(clamp((avg - 6.9) / 0.7), clamp((r.goals + r.assists) / Math.max(1, tc.goals) / 0.35), isGK(r.pid) ? clamp(r.cs / tc.games / 0.4) : 0)
+    return Math.round(share * impact * 100) / 100
+  }
   for (const [pid, t] of tot) {
     if (t.apps < 10) continue
-    const detail: string[] = []; let k = 0
+    const detail: string[] = []; let k = 0, got = new Set<string>()
+    // Each bonus once per player per league, even if he has two stat lines there (a move within the league).
+    const once = (key: string) => got.has(key) ? false : (got.add(key), true)
+    const add = (pts: number, text: string) => { pts = Math.round(pts); if (pts > 0) { k += pts; detail.push(`${text} +${pts}`) } }
     for (const r of t.club) { const c = comps.get(r.comp); if (!c) continue
-      if (c.kind === 'league' && champions.get(c.leagueId!) === r.team && r.apps >= 10) { k += KIARIKA.league; detail.push(`${c.name} champion +${KIARIKA.league}`) }
-      if (c.name === 'UEFA Champions League' && ucl === r.team && r.apps >= 3) { k += KIARIKA.ucl; detail.push(`Champions League winner +${KIARIKA.ucl}`) }
+      const w = c.kind === 'league' ? leagueWeight(c.name) : 1
+      if (c.kind === 'league' && champions.get(c.leagueId!) === r.team && once('L' + c.leagueId)) { const kf = keyFactor(r); add(BALLON.title * w * kf, `${c.name} champion (key player ×${kf})`) }
+      if (c.name === 'UEFA Champions League' && ucl === r.team && once('UCL')) { const kf = keyFactor(r); add(BALLON.ucl * kf, `Champions League winner (key player ×${kf})`) }
       const lt = leagueTop.get(r.comp)
       if (lt && c.kind === 'league') {
-        if (r.goals > 0 && r.goals === lt.goals[0]) { k += KIARIKA.top1; detail.push(`${c.name} top scorer +${KIARIKA.top1}`) } else if (r.goals > 0 && r.goals === lt.goals[1]) { k += KIARIKA.top2; detail.push(`${c.name} 2nd top scorer +${KIARIKA.top2}`) }
-        if (r.assists > 0 && r.assists === lt.assists[0]) { k += KIARIKA.ast1; detail.push(`${c.name} top assists +${KIARIKA.ast1}`) } else if (r.assists > 0 && r.assists === lt.assists[1]) { k += KIARIKA.ast2; detail.push(`${c.name} 2nd assists +${KIARIKA.ast2}`) }
+        const G = 'G' + c.leagueId, A = 'A' + c.leagueId
+        if (r.goals > 0 && r.goals === lt.goals[0] && once(G)) add(BALLON.boot * w, `${c.name} Golden Boot`)
+        else if (r.goals > 0 && r.goals === lt.goals[1] && once(G)) add(BALLON.boot * w * BALLON.runnerUp, `${c.name} Golden Boot runner-up`)
+        if (r.assists > 0 && r.assists === lt.assists[0] && once(A)) add(BALLON.playmaker * w, `${c.name} most assists`)
+        else if (r.assists > 0 && r.assists === lt.assists[1] && once(A)) add(BALLON.playmaker * w * BALLON.runnerUp, `${c.name} assists runner-up`)
       } }
+    // Performance: goals, assists and keeper clean sheets weighted by where they came; rating weighted by his league.
+    const mine = byPid.get(pid) ?? [], counted = mine.filter(r => !womenTeams.has(r.team))
+    let ga = 0, cs = 0; for (const r of counted) { const w = rowWeight(r); ga += w * (2 * r.goals + 1.5 * r.assists); cs += w * r.cs }
+    const mainLeague = t.club.filter(r => comps.get(r.comp)?.kind === 'league').sort((a, b) => b.apps - a.apps)[0]
+    const lw = mainLeague ? leagueWeight(comps.get(mainLeague.comp)!.name) : teamLeague.get(t.team) ?? 0.3
     const avg = t.rated ? t.rsum / t.rated / 10 : 6.5
-    const perf = 2 * t.goals + 1.5 * t.assists + 20 * (avg - 6.8) + (isGK(pid) ? 1.5 * t.cs : 0)
-    const intlWin = intlFinals.filter(f => (byPid.get(pid) ?? []).some(r => r.comp === f.comp && r.team === f.winner && r.apps >= 2))
-    let bonus = 0; for (const f of intlWin) { bonus += 25; detail.push(`${comps.get(f.comp)?.name} winner +25`) }
-    detail.unshift(`Performance ${perf.toFixed(0)} (${t.goals} G, ${t.assists} A, ${avg.toFixed(2)} avg${isGK(pid) ? `, ${t.cs} CS` : ''})`)
+    const perf = ga + 20 * (avg - 6.8) * lw + (isGK(pid) ? 1.5 * cs : 0)
+    const intlWin = intlFinals.filter(f => mine.some(r => r.comp === f.comp && r.team === f.winner && r.apps >= 2))
+    let bonus = 0; for (const f of intlWin) { const r = mine.find(x => x.comp === f.comp && x.team === f.winner)!, kf = keyFactor(r), pts = Math.round(BALLON.intl * kf); if (pts > 0) { bonus += pts; detail.push(`${comps.get(f.comp)?.name} winner (key player ×${kf}) +${pts}`) } }
+    detail.unshift(`Performance ${perf.toFixed(0)} (${t.goals} G, ${t.assists} A, ${avg.toFixed(2)} avg${isGK(pid) ? `, ${t.cs} CS` : ''}; league strength ×${lw})`)
     ballon.push({ pid, team: t.team, score: Math.round((k + perf + bonus) * 10) / 10, value: `${Math.round(k + perf + bonus)}`, detail })
   }
   ballon.sort((a, b) => b.score - a.score)
@@ -160,6 +215,7 @@ export function computeAwards(rec: SeasonRec, people: Map<number, Person>): Seas
   const teamScores: TeamRanked[] = []
   const teamsInTables = rec.tables.flatMap(t => tableOf(rec, t.league).map(r => ({ league: t.league, name: t.name, size: t.rows.length / 7, ...r })))
   for (const r of teamsInTables) {
+    if (WOMEN.test(r.name)) continue
     if (r.p === 0) continue
     const detail: string[] = []; let s = 0
     const done = r.p === (r.size - 1) * 2, wt = leagueWeight(r.name)
@@ -172,7 +228,23 @@ export function computeAwards(rec: SeasonRec, people: Map<number, Person>): Seas
   const club = teamScores.slice().sort((a, b) => b.score - a.score).slice(0, 10)
   // Coach of the Year: the same achievements, plus how dominant the side was (goal difference per game).
   const cruyff = teamScores.filter(t => t.manager).map(t => { const r = teamsInTables.find(x => x.team === t.team)!; return { ...t, score: t.score + (r.gf - r.ga) / Math.max(1, r.p) * 6 * leagueWeight(r.name) } }).sort((a, b) => b.score - a.score).slice(0, 10)
-  return { leagues, ballon: ballon.slice(0, 30), kopa, yashin, muller, cruyff, club, uclWinner: ucl }
+  // European competitions: the same races as the leagues, plus the final.
+  const europe: CupAwards[] = []
+  for (const comp of rec.comps.filter(c => c.kind === 'continental')) {
+    const cr = rows.filter(r => r.comp === comp.id); if (!cr.length) continue
+    const maxApps = Math.max(...cr.map(r => r.apps)); if (maxApps < 2) continue   // one-off matches (Super Cup) have no race
+    const minApps = Math.max(2, Math.round(maxApps * 0.5))
+    const mk = (r: SRow, score: number, value: string): Ranked => ({ pid: r.pid, team: r.team, score, value })
+    const top = (xs: SRow[], f: (r: SRow) => number, v: (r: SRow) => string) => xs.map(r => mk(r, f(r), v(r))).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 10)
+    europe.push({ comp, final: rec.finals.find(f => f.comp === comp.id),
+      best: top(cr.filter(r => r.apps >= minApps), r => avgOf(r), r => shownAvg(r).toFixed(2)),
+      boot: top(cr, r => r.goals * 1000 - r.apps, r => `${r.goals}`), playmaker: top(cr, r => r.assists * 1000 - r.apps, r => `${r.assists}`),
+      glove: top(cr.filter(r => isGK(r.pid)), r => r.cs * 1000 - r.apps, r => `${r.cs}`),
+      young: top(cr.filter(r => r.apps >= minApps && age(r.pid) < 21), r => avgOf(r), r => shownAvg(r).toFixed(2)) })
+  }
+  const order = ['UEFA Champions League', 'UEFA Europa League', 'UEFA Conference League']
+  europe.sort((a, b) => (order.indexOf(a.comp.name) + 1 || 9) - (order.indexOf(b.comp.name) + 1 || 9))
+  return { europe, leagues, ballon: ballon.slice(0, 30), kopa, yashin, muller, cruyff, club, uclWinner: ucl }
 }
 
 /** Edition year of a World Cup / Euro whose stats sit in a save dated `asOf` (they stay until the next edition). */

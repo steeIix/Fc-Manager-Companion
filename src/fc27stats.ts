@@ -11,10 +11,11 @@
 // Standings: rows "ff 01 <u16 row> <2 bytes> <u32 team> <u8 slot> hw hd hl hgf hga aw ad al agf aga pts".
 // FC 27 only writes league tables to the database at season end, so mid-season tables come from here.
 import type { Row, Unpacked } from './parser'
+import { describeComp, isLeagueStructure, nationName, type CompInfo } from './fc27comps'
 
 /** avg is shown like the game (truncated to one decimal); rating is the exact average, for sorting. */
 export interface CompStat { comp: number; team: number; apps: number; goals: number; assists: number; cs: number; yellows: number; reds: number; avg: number | null; rating: number | null; rated: number; rsum: number }
-export interface Competition { id: number; name: string; kind: 'league' | 'cup' | 'continental' | 'international'; leagueId?: number; teams: number }
+export interface Competition { id: number; name: string; kind: 'league' | 'cup' | 'continental' | 'international'; leagueId?: number; teams: number; nation?: string }
 export interface Standing { team: number; w: number; d: number; l: number; gf: number; ga: number; points: number }
 
 /** Names for competitions that aren't a single domestic league (ids are the game's own, stable across careers). */
@@ -54,7 +55,7 @@ export function readSeasonStats(u: Unpacked): Map<number, CompStat[]> {
 }
 
 /** Name every competition seen in the stats: a domestic league if its clubs are exactly one league, else from the table above. */
-export function nameCompetitions(stats: Map<number, CompStat[]>, t: Record<string, Row[]>): Map<number, Competition> {
+export function nameCompetitions(stats: Map<number, CompStat[]>, t: Record<string, Row[]>, info?: Map<number, CompInfo>): Map<number, Competition> {
   const teamsBy = new Map<number, Set<number>>()
   for (const list of stats.values()) for (const s of list) (teamsBy.get(s.comp) ?? teamsBy.set(s.comp, new Set()).get(s.comp)!).add(s.team)
   const leagueOf = new Map<number, number>(), leagueSize = new Map<number, number>(), leagueName = new Map<number, string>()
@@ -63,8 +64,11 @@ export function nameCompetitions(stats: Map<number, CompStat[]>, t: Record<strin
   const out = new Map<number, Competition>()
   for (const [id, teams] of teamsBy) {
     const lgs = new Set([...teams].map(x => leagueOf.get(x))), lg = lgs.size === 1 ? [...lgs][0] : undefined
-    const known = COMP_NAMES[id]
-    if (known) out.set(id, { id, name: known[0], kind: known[1], teams: teams.size })
+    const known = COMP_NAMES[id], ci = info?.get(id)
+    // With the save's competition structure: a cup is a cup even when its clubs are exactly one league's
+    // (Taça de Portugal, ÖFB-Cup with only top-flight clubs tracked).
+    if (ci && !isLeagueStructure(ci)) { const [name, kind] = known && !/ cup$| Super Cup$/.test(known[0]) ? known : describeComp(ci); out.set(id, { id, name, kind, teams: teams.size, nation: nationName(ci.nation) || undefined }) }
+    else if (known) out.set(id, { id, name: known[0], kind: known[1], teams: teams.size })
     else if (lg != null && leagueSize.get(lg) === teams.size && !/international/i.test(leagueName.get(lg) ?? '')) out.set(id, { id, name: (leagueName.get(lg) ?? `League ${lg}`).replace(/\s*\(\d\)$/, ''), kind: 'league', leagueId: lg, teams: teams.size })
     else {
       // Unknown id: describe it from its clubs (country from their league names, "Super Cup" for two-club finals).

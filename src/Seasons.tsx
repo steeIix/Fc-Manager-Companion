@@ -2,8 +2,9 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { posGroup, type Player, type World } from './model'
 import { allSnapshots, keyOf } from './snapshots'
-import { avgOf, computeAwards, creditTournaments, KIARIKA, recFromWorld, rowsOf, seasonKeyOf, shownAvg, tableOf, zoneOf, ZONE_LABEL, type Person, type Ranked, type SeasonAwards, type SeasonRec, type TeamRanked, type Zone } from './season'
+import { avgOf, computeAwards, creditTournaments, BALLON, LEAGUE_STRENGTH, recFromWorld, rowsOf, seasonKeyOf, shownAvg, tableOf, zoneOf, ZONE_LABEL, type Person, type Ranked, type SeasonAwards, type SeasonRec, type TeamRanked, type Zone, type CupAwards } from './season'
 import { Logo } from './Logo'
+import { unpackCups, played, type Cup } from './fc27comps'
 
 export interface SeasonEntry { key: string; rec: SeasonRec; people: Map<number, Person>; teams: Map<number, { name: string; league: string }>; live: boolean }
 
@@ -24,7 +25,13 @@ export function useSeasons(world: World, gameId: string | undefined, refresh = 0
     return creditTournaments([...byKey.values()].sort((a, b) => a.key.localeCompare(b.key)))
   }, [stored, world])
 }
-const awardCache = new WeakMap<SeasonRec, SeasonAwards>()
+const awardCache = new WeakMap<SeasonRec, SeasonAwards>(), cupCache = new WeakMap<SeasonRec, Cup[]>()
+export const cupsOf = (e: SeasonEntry) => { let c = cupCache.get(e.rec); if (!c) cupCache.set(e.rec, c = unpackCups(e.rec.cups)); return c }
+/** 'played' with a winner, 'pending' when the final is drawn or still to come in a save that has the competition, else 'none'. */
+export function finalStatus(e: SeasonEntry, comp: number): 'played' | 'pending' | 'none' {
+  if (e.rec.finals.some(f => f.comp === comp)) return 'played'
+  const c = cupsOf(e).find(x => x.comp === comp); return c ? 'pending' : 'none'
+}
 export const awardsOf = (e: SeasonEntry) => { let a = awardCache.get(e.rec); if (!a) awardCache.set(e.rec, a = computeAwards(e.rec, e.people)); return a }
 
 const Pos = ({ p }: { p: string }) => <span className={'pos ' + posGroup(p).toLowerCase()}>{p}</span>
@@ -38,13 +45,13 @@ const done = (e: SeasonEntry) => {
   if (!e.live) return true
   const fin = (league: number) => { const r = tableOf(e.rec, league); return r.length > 0 && r.every(x => x.p === (r.length - 1) * 2) }
   const tracked = e.rec.comps.filter(c => c.kind === 'league' && c.leagueId != null && e.rec.tables.some(t => t.league === c.leagueId)).map(c => c.leagueId!)
-  return tracked.length ? tracked.every(fin) : e.rec.tables.some(t => fin(t.league))
+  return tracked.length ? tracked.every(fin) : false   // no league stats yet: a summer save of a season that hasn't started
 }
 
 export function Seasons({ world, gameId, pick, openClub }: { world: World; gameId?: string; pick: (p: Player) => void; openClub: (id: number) => void }) {
   const seasons = useSeasons(world, gameId)
   const [key, setKey] = useState('')
-  const [tab, setTab] = useState<'tables' | 'awards' | 'ballon' | 'fame'>('tables')
+  const [tab, setTab] = useState<'tables' | 'awards' | 'europe' | 'ballon' | 'fame'>('tables')
   const e = seasons.find(s => s.key === key) ?? seasons[seasons.length - 1]
   if (!e) return null
   const pickId = (pid: number) => { const p = world.playerById.get(pid); if (p) pick(p) }
@@ -52,9 +59,10 @@ export function Seasons({ world, gameId, pick, openClub }: { world: World; gameI
     <h1>Seasons & awards</h1>
     <p className="sub">One record per season of this career: final tables, award races and the Ballon d'Or. The open save's season updates live; earlier seasons come from the save you kept for each one.</p>
     <div className="season-chips">{seasons.map(s => <button key={s.key} className={s === e ? 'on' : ''} onClick={() => setKey(s.key)}>{s.key}{s.live ? <small>{done(s) ? 'current save' : 'in progress'}</small> : <small>stored</small>}</button>)}</div>
-    <div className="seg club-tabs">{([['tables', 'League tables'], ['awards', 'League awards'], ['ballon', "Ballon d'Or & trophies"], ['fame', 'Hall of fame']] as const).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+    <div className="seg club-tabs">{([['tables', 'League tables', ''], ['awards', 'League awards', ''], ['europe', 'European awards', 'tab-uefa'], ['ballon', "Ballon d'Or & trophies", 'tab-gold'], ['fame', 'Hall of fame', '']] as const).map(([k, l, c]) => <button key={k} className={(tab === k ? 'on ' : '') + c} onClick={() => setTab(k)}>{l}</button>)}</div>
     {tab === 'tables' && <Tables e={e} world={world} openClub={openClub} />}
     {tab === 'awards' && <LeagueAwardsView e={e} world={world} pick={pickId} />}
+    {tab === 'europe' && <EuropeAwards e={e} world={world} pick={pickId} />}
     {tab === 'ballon' && <Ballon e={e} world={world} pick={pickId} />}
     {tab === 'fame' && <Fame seasons={seasons} world={world} pick={pickId} />}
   </>
@@ -111,7 +119,36 @@ function LeagueAwardsView({ e, world, pick }: { e: SeasonEntry; world: World; pi
   </>
 }
 
-// ---- Ballon d'Or and the other trophies
+// ---- European competitions: their own races, in UEFA colours
+function EuropeAwards({ e, world, pick }: { e: SeasonEntry; world: World; pick: (pid: number) => void }) {
+  const a = awardsOf(e), [sel, setSel] = useState(-1)
+  if (!a.europe.length) return <div className="uefa-theme"><p>No European competition stats in this season's save.</p></div>
+  const cur = a.europe.find(c => c.comp.id === sel) ?? a.europe[0]
+  return <div className="uefa-theme">
+    <div className="uefa-tabs">{a.europe.map(c => <button key={c.comp.id} className={c === cur ? 'on' : ''} onClick={() => setSel(c.comp.id)}>{c.comp.name.replace(/^UEFA /, '')}</button>)}</div>
+    <EuropeComp c={cur} e={e} world={world} pick={pick} />
+  </div>
+}
+function EuropeComp({ c, e, world, pick }: { c: CupAwards; e: SeasonEntry; world: World; pick: (pid: number) => void }) {
+  const st = finalStatus(e, c.comp.id), cup = cupsOf(e).find(x => x.comp === c.comp.id)
+  const lastKo = cup && [...cup.stages].reverse().find(s => s.kind === 'knockout' && s.groups.some(g => g.rows.some(r => r.team >= 0)))
+  const name = (id: number) => e.teams.get(id)?.name ?? world.teamById.get(id)?.name ?? 'TBD'
+  return <>
+    <div className="uefa-head"><span className="uefa-star">★</span><div><span className="arch-kicker">{e.key}</span><h2>{c.comp.name}</h2></div>
+      <div className="uefa-final">{c.final ? <><span className="arch-kicker">Winners</span><b><TeamCell id={c.final.winner} e={e} world={world} size={22} /></b><small>Final: {name(c.final.winner)} {c.final.score} {name(c.final.runnerUp)}</small></>
+        : st === 'pending' ? <><span className="arch-kicker">Final</span><b>Not played yet in this save</b>{lastKo && <small>Latest round: {lastKo.name}{lastKo.groups.length === 1 && lastKo.groups[0].rows.every(r => r.team >= 0) && !lastKo.groups[0].rows.some(played) ? ` · ${lastKo.groups[0].rows.map(r => name(r.team)).join(' v ')}` : ''}</small>}</>
+        : <span className="dim">No final in this save</span>}</div></div>
+    <div className="award-grid">
+      <Board title="Player of the Competition" list={c.best} e={e} world={world} pick={pick} unit=" avg" note="Best average rating, at least half the most games played" />
+      <Board title="Top scorer" list={c.boot} e={e} world={world} pick={pick} unit=" goals" />
+      <Board title="Top assists" list={c.playmaker} e={e} world={world} pick={pick} unit=" assists" />
+      <Board title="Golden Glove" list={c.glove} e={e} world={world} pick={pick} unit=" clean sheets" />
+      <Board title="Young Player" list={c.young} e={e} world={world} pick={pick} unit=" avg" note="Under 21, best average rating" />
+    </div>
+  </>
+}
+
+// ---- Ballon d'Or and the other trophies: always black and gold
 function TeamBoard({ title, list, e, world, coach }: { title: string; list: TeamRanked[]; e: SeasonEntry; world: World; coach?: boolean }) {
   const [w, ...rest] = list
   return <div className="award-card"><h3>{title}</h3>{!w ? <p className="dim">Not enough data yet.</p> : <>
@@ -121,14 +158,24 @@ function TeamBoard({ title, list, e, world, coach }: { title: string; list: Team
 }
 function Ballon({ e, world, pick }: { e: SeasonEntry; world: World; pick: (pid: number) => void }) {
   const a = awardsOf(e), [open, setOpen] = useState<number | null>(null)
-  if (!a.ballon.length) return <p className="dim">No player stats in this season's save yet.</p>
-  return <div className="ballon-layout">
-    <section className="ballon-list"><h2>Ballon d'Or {e.live && !done(e) ? '· the race' : ''}</h2>
-      <p className="sub">Scored like the KIARIKA Career Mode Overhaul (FC 27): league title +{KIARIKA.league}, Champions League +{KIARIKA.ucl}, league top scorer +{KIARIKA.top1} (2nd +{KIARIKA.top2}), top assists +{KIARIKA.ast1} (2nd +{KIARIKA.ast2}). On top, so every player is ranked: 2 per goal, 1.5 per assist, 20 × (average rating − 6.8), 1.5 per clean sheet for keepers, +25 for winning the World Cup or a continental tournament. All competitions count, club and country; 10+ apps.</p>
+  if (!a.ballon.length) return <div className="gold-theme"><p>No player stats in this season's save yet.</p></div>
+  const ucl = e.rec.comps.find(c => c.name === 'UEFA Champions League'), pending = ucl && finalStatus(e, ucl.id) === 'pending'
+  return <div className="gold-theme"><div className="ballon-layout">
+    <section className="ballon-list"><span className="arch-kicker">{e.key}</span><h2>Ballon d'Or {e.live && !done(e) ? '· the race' : ''}</h2>
+      {pending && <p className="gold-note">The Champions League final isn't in this save yet, so its +{BALLON.ucl} isn't awarded. A save from after the final will add it.</p>}
+      <details className="gold-how"><summary>How it's scored</summary>
+        <p>Based on the KIARIKA Career Mode Overhaul bonuses, made stricter so individual seasons in big leagues count most. League bonuses are multiplied by the league's strength and reputation:</p>
+        <p className="strength">{LEAGUE_STRENGTH.map(([, w, label]) => <span key={label}><b>×{w}</b> {label}</span>)}<span><b>×0.22</b> other top flights</span></p>
+        <ul>
+          <li><b>Golden Boot</b> {BALLON.boot} × strength (runner-up gets a quarter) · <b>most assists</b> {BALLON.playmaker} × strength (runner-up a quarter)</li>
+          <li><b>Team trophies</b> only count in full for key players: <b>league title</b> {BALLON.title} × strength, <b>Champions League</b> {BALLON.ucl}, <b>World Cup or Euro</b> {BALLON.intl}, each × his key-player factor. That factor is his share of the team's games in that competition (75%+ counts in full) times his impact: the best of his average rating (7.6+ = full), his share of the team's goals and assists (35%+ = full) or, for keepers, clean sheets (in 40% of games = full).</li>
+          <li><b>Performance</b>: 2 per goal and 1.5 per assist, weighted by competition (league strength; Champions League ×1, Europa League ×0.6, Conference League ×0.4, domestic cups half the league, World Cup/Euro ×1), plus 20 × (average rating − 6.8) × league strength, and 1.5 per clean sheet for keepers.</li>
+          <li>All competitions, club and country; at least 10 appearances.</li>
+        </ul></details>
       <ol className="ballon">{a.ballon.slice(0, 30).map((b, i) => { const ppl = e.people.get(b.pid)
-        return <li key={b.pid} className={i === 0 ? 'first' : ''}>
+        return <li key={b.pid} className={i === 0 ? 'first' : i < 3 ? 'top3' : ''}>
           <button className="bl-row" onClick={() => setOpen(open === b.pid ? null : b.pid)} aria-expanded={open === b.pid}>
-            <span className="bl-rank">{i + 1}</span><span className="bl-name"><b onClick={ev => { ev.stopPropagation(); pick(b.pid) }}>{pName(e, b.pid)}</b>{ppl && <Pos p={ppl.pos} />}<small><TeamCell id={b.team} e={e} world={world} size={14} /></small></span><span className="bl-pts">{b.value}</span></button>
+            <span className="bl-rank">{i + 1}</span><span className="bl-name"><b onClick={ev => { ev.stopPropagation(); pick(b.pid) }}>{pName(e, b.pid)}</b>{ppl && <span className="bl-pos">{ppl.pos}</span>}<small><TeamCell id={b.team} e={e} world={world} size={14} /></small></span><span className="bl-pts">{b.value}</span></button>
           {open === b.pid && <ul className="bl-detail">{b.detail?.map((d, k) => <li key={k}>{d}</li>)}</ul>}</li> })}</ol>
     </section>
     <aside className="award-grid narrow">
@@ -138,24 +185,43 @@ function Ballon({ e, world, pick }: { e: SeasonEntry; world: World; pick: (pid: 
       <TeamBoard title="Johan Cruyff Trophy (Coach of the Year)" list={a.cruyff} e={e} world={world} coach />
       <TeamBoard title="Club of the Year" list={a.club} e={e} world={world} />
     </aside>
-  </div>
+  </div></div>
 }
 
-// ---- Hall of fame: every season's winners
+// ---- Hall of fame: every season's winners, with their clubs
 function Fame({ seasons, world, pick }: { seasons: SeasonEntry[]; world: World; pick: (pid: number) => void }) {
-  const rows = seasons.map(e => ({ e, a: awardsOf(e) }))
+  const rows = seasons.map(e => ({ e, a: awardsOf(e) })).reverse()
   const leagues = [...new Map(rows.flatMap(({ a }) => a.leagues.map(l => [l.leagueId, l.comp.name] as const))).entries()]
-  const P = ({ e, r, v }: { e: SeasonEntry; r?: Ranked; v?: string }) => r ? <button className="fame-p" onClick={() => pick(r.pid)}>{pName(e, r.pid)}<small>{v ?? r.value}</small></button> : <span className="dim">–</span>
-  const T = ({ e, r, coach }: { e: SeasonEntry; r?: TeamRanked; coach?: boolean }) => r ? <span className="fame-p">{coach ? r.manager : (e.teams.get(r.team)?.name ?? world.teamById.get(r.team)?.name)}<small>{coach ? e.teams.get(r.team)?.name : ''}</small></span> : <span className="dim">–</span>
+  const Crest = ({ e, team, size = 18 }: { e: SeasonEntry; team: number; size?: number }) => <TeamCell id={team} e={e} world={world} size={size} />
+  const PlayerTile = ({ e, label, r, v, gold }: { e: SeasonEntry; label: string; r?: Ranked; v?: string; gold?: boolean }) =>
+    <div className={'fame-tile' + (gold ? ' gold' : '')}><span className="fame-label">{label}</span>{r ? <><button className="fame-name" onClick={() => pick(r.pid)}>{pName(e, r.pid)}</button><Crest e={e} team={r.team} /><small>{v ?? r.value}</small></> : <span className="dim">–</span>}</div>
+  const ClubTile = ({ e, label, team, sub, uefa }: { e: SeasonEntry; label: string; team?: number; sub?: string; uefa?: boolean }) =>
+    <div className={'fame-tile' + (uefa ? ' uefa' : '')}><span className="fame-label">{label}</span>{team != null ? <><b className="fame-name"><Crest e={e} team={team} size={22} /></b>{sub && <small>{sub}</small>}</> : <span className="dim">{sub ?? '–'}</span>}</div>
+  const cupTile = (e: SeasonEntry, name: string, label: string) => {
+    const c = e.rec.comps.find(x => x.name === name); if (!c) return null
+    const f = e.rec.finals.find(x => x.comp === c.id), st = finalStatus(e, c.id)
+    const loser = f && (e.teams.get(f.runnerUp)?.name ?? world.teamById.get(f.runnerUp)?.name)
+    return <ClubTile key={name} e={e} label={label} team={f?.winner} sub={f ? `${f.score} v ${loser}` : st === 'pending' ? 'Final not played yet' : undefined} uefa />
+  }
   return <>
     <h2>Season honours</h2>
-    <div className="table-scroll"><table className="tbl fame"><thead><tr><th>Season</th><th>Ballon d'Or</th><th>Kopa</th><th>Yashin</th><th>Gerd Müller</th><th>Coach of the Year</th><th>Club of the Year</th><th>Champions League</th></tr></thead>
-      <tbody>{rows.map(({ e, a }) => <tr key={e.key}><td><b>{e.key}</b>{e.live && !done(e) ? <small className="dim"> so far</small> : null}</td><td><P e={e} r={a.ballon[0]} /></td><td><P e={e} r={a.kopa[0]} /></td><td><P e={e} r={a.yashin[0]} v={a.yashin[0]?.value.split(' ·')[0]} /></td><td><P e={e} r={a.muller[0]} v={`${a.muller[0]?.value} goals`} /></td><td><T e={e} r={a.cruyff[0]} coach /></td><td><T e={e} r={a.club[0]} /></td><td>{a.uclWinner != null ? <span className="fame-p">{e.teams.get(a.uclWinner)?.name ?? world.teamById.get(a.uclWinner)?.name}</span> : <span className="dim">–</span>}</td></tr>)}</tbody></table></div>
+    <div className="fame-seasons">{rows.map(({ e, a }) => <section key={e.key} className="fame-season">
+      <header><b>{e.key}</b>{e.live && !done(e) ? <span className="dim"> · so far</span> : null}</header>
+      <div className="fame-grid">
+        <PlayerTile e={e} label="Ballon d'Or" r={a.ballon[0]} v={`${a.ballon[0]?.value} pts`} gold />
+        <PlayerTile e={e} label="Kopa Trophy" r={a.kopa[0]} v={`${a.kopa[0]?.value} pts`} />
+        <PlayerTile e={e} label="Yashin Trophy" r={a.yashin[0]} v={a.yashin[0]?.value.split(' ·')[0]} />
+        <PlayerTile e={e} label="Gerd Müller Trophy" r={a.muller[0]} v={`${a.muller[0]?.value} goals`} />
+        <div className="fame-tile"><span className="fame-label">Coach of the Year</span>{a.cruyff[0] ? <><b className="fame-name">{a.cruyff[0].manager}</b><Crest e={e} team={a.cruyff[0].team} /></> : <span className="dim">–</span>}</div>
+        <ClubTile e={e} label="Club of the Year" team={a.club[0]?.team} sub={a.club[0]?.detail.slice(0, 2).join(' · ')} />
+        {cupTile(e, 'UEFA Champions League', 'Champions League')}{cupTile(e, 'UEFA Europa League', 'Europa League')}{cupTile(e, 'UEFA Conference League', 'Conference League')}
+      </div></section>)}</div>
     {leagues.map(([id, name]) => <Fragment key={id}><h2>{name}</h2>
       <div className="table-scroll"><table className="tbl fame"><thead><tr><th>Season</th><th>Champions</th><th>Player of the Season</th><th>Golden Boot</th><th>Playmaker</th><th>Golden Glove</th><th>Young Player</th></tr></thead>
         <tbody>{rows.map(({ e, a }) => { const l = a.leagues.find(x => x.leagueId === id); if (!l) return null
-          return <tr key={e.key}><td><b>{e.key}</b>{!l.finished ? <small className="dim"> so far</small> : null}</td><td>{l.champion != null ? <span className="fame-p">{e.teams.get(l.champion)?.name ?? world.teamById.get(l.champion)?.name}{!l.finished ? <small>leading</small> : null}</span> : '–'}</td>
-            <td><P e={e} r={l.pots[0]} /></td><td><P e={e} r={l.boot[0]} v={`${l.boot[0]?.value} goals`} /></td><td><P e={e} r={l.playmaker[0]} v={`${l.playmaker[0]?.value} assists`} /></td><td><P e={e} r={l.glove[0]} v={`${l.glove[0]?.value} CS`} /></td><td><P e={e} r={l.young[0]} /></td></tr> })}</tbody></table></div></Fragment>)}
+          const P = ({ r, v }: { r?: Ranked; v?: string }) => r ? <span className="fame-cell"><button className="fame-name" onClick={() => pick(r.pid)}>{pName(e, r.pid)}</button><Crest e={e} team={r.team} size={14} /><small>{v ?? r.value}</small></span> : <span className="dim">–</span>
+          return <tr key={e.key}><td><b>{e.key}</b>{!l.finished ? <small className="dim"> so far</small> : null}</td><td>{l.champion != null ? <span className="fame-cell"><b><Crest e={e} team={l.champion} /></b>{!l.finished ? <small>leading</small> : null}</span> : '–'}</td>
+            <td><P r={l.pots[0]} /></td><td><P r={l.boot[0]} v={`${l.boot[0]?.value} goals`} /></td><td><P r={l.playmaker[0]} v={`${l.playmaker[0]?.value} assists`} /></td><td><P r={l.glove[0]} v={`${l.glove[0]?.value} CS`} /></td><td><P r={l.young[0]} /></td></tr> })}</tbody></table></div></Fragment>)}
   </>
 }
 

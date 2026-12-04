@@ -311,3 +311,47 @@ A game now keeps **one save per season**, keyed like the game ("2031/32"). Impor
 **Player names in FC 27:** generated players (regens) and new real players are named from FC 27's name dictionary, rebuilt by lining up real players' name IDs with their known names, checked against the dictionary's alphabetical order (`n<id>` keys in `public/data/names-fc27.json`). About 80% of previously unnamed players now get a full or partial name (a missing part shows as "?"). The rest still show as `Unknown #id` and can be renamed with the pencil on the player card.
 
 **Fixes:** season totals and the club total now use rating points over rated matches, like the game. Supercopa de España is named.
+
+## Cups & Europe, European awards, themed awards (v39)
+
+**Competition structure** (`src/fc27comps.ts`). The `mecf` section also holds the game's competition objects (FIFA's compobj model), 49 bytes each: `ff 01 <u16 row> <u16 id> <u8 level> <u16 parent> <7-byte short name> <32-byte long name>`.
+- Levels: 0 world, 1 confederation, 2 nation (`ENGL`), 3 competition (`C201`, the trophy code), 4 stage (`FCE_Round_of_16`), 5 group.
+- A competition object's id, cut to 10 bits, is the competition id in the player-stat records (Serie A is object 1118 → 94).
+- Standings rows (23 bytes) carry their group id, so every table and tie belongs to a stage. In a knockout tie the points byte is 3 for the side that went through, so shoot-outs and away wins resolve.
+
+**What that fixed**
+- Leagues and cups are told apart by their structure. The Taça de Portugal and ÖFB-Cup were being named after their leagues because only top-flight clubs are tracked; that gave Portugal and Austria a second "league" and Pavlidis a double top-scorer bonus. Cups are now named by trophy code (Taça de Portugal, ÖFB-Cup, Championship play-offs, Bundesliga relegation play-off…).
+- Ballon d'Or bonuses are given once per player per league.
+- Finals come straight from each competition's Final stage, so every cup has its real winner and score. A final that's drawn but not played shows as "not played yet in this save".
+- Women's clubs are left out of the Ballon d'Or, its side trophies, and Club and Coach of the Year.
+
+**Cups & Europe page** (FC 27 saves): every cup, European and international competition of a season, grouped by Europe, international, other continents and country.
+- League phases and groups as tables (Champions League-style zones: top 8 to the round of 16, 9–24 to the knockout play-offs).
+- The last knockout rounds as a bracket, lined up so each winner meets the next round. Two-legged ties show both legs; ties level on aggregate are marked.
+- Qualifying rounds and big early rounds are listed as results.
+- The header shows the winner and final score, or the final still to play.
+- World Cup and Euro are named with their year, since they stay in the save until the next edition.
+
+**Seasons & awards**
+- **European awards** (UEFA colours): Player of the Competition, top scorer, top assists, Golden Glove and Young Player for each European competition, with the final result.
+- **Ballon d'Or & trophies:** always black and gold, whatever your club colours. If the Champions League final isn't in the save yet, a note says its bonus is still to come.
+- **Hall of fame:** a card per season with each winner, their club and crest, plus Champions League, Europa League and Conference League winners; league honours show each winner's club.
+
+**Saving window:** the Champions League final is played in early June and FC 27 clears club stats in late June. A save from mid-June catches the whole season. Importing a summer save that has already been cleared shows a warning.
+
+## Stricter Ballon d'Or (v40)
+
+League bonuses and performance are now weighted by league strength and reputation (`LEAGUE_STRENGTH` in `src/season.ts`): Premier League ×1, LaLiga ×0.85, Serie A and Bundesliga ×0.75, Ligue 1 ×0.65, Portugal and Netherlands ×0.45, Championship ×0.3, Belgium/Turkey/Saudi/Scotland/the Americas ×0.3, other top flights ×0.22, second tiers and below ×0.12.
+- **Golden Boot** 45 × strength; the runner-up gets a quarter of that (was a flat 28). **Most assists** 40 × strength, runner-up a quarter. **League title** 30 × strength.
+- **Champions League winner** +35. **World Cup or Euro winner** +25.
+- **Performance:** goals ×2 and assists ×1.5, weighted by the competition they came in (league strength; Champions League ×1, Europa League ×0.6, Conference League ×0.4, domestic cups half the club's league, World Cup/Euro ×1). Plus 20 × (avg − 6.8) × his league's strength, and 1.5 per clean sheet for keepers.
+- Club and Coach of the Year use the same strength table.
+- The breakdown is under "How it's scored" on the Ballon d'Or tab.
+
+## Key players for team trophies (v41)
+
+League titles, the Champions League and World Cup/Euro wins now count in full only for key players. The bonus (title 25 × league strength, Champions League 35, World Cup/Euro 25) is multiplied by a **key-player factor**:
+- **Share of the team's games** in that competition: 75% or more counts in full.
+- **Times impact:** the best of his average rating (7.6+ = full, 6.9 = none), his share of the team's goals and assists (35% = full) or, for keepers, the rate of clean sheets (40% of games = full).
+
+For example, in the 2026/27 Man Utd save Declan Rice (3 goals, 13 assists, 7.09) gets ×0.39 of Arsenal's title (+10 instead of +30) and drops from 3rd to 12th. Saka gets ×0.79, Gyökeres ×1. Golden Boot and assist bonuses are unchanged.

@@ -3,6 +3,7 @@ import { parseSave, unpackSave, type Meta } from './parser'
 import { buildWorld, type Names, type ValueModel, type World } from './model'
 import { normalizeFc27, readRecentRatings, readCareerDate } from './fc27'
 import { readSeasonStats, nameCompetitions, readLeagueTables, readFinals } from './fc27stats'
+import { readCompObjects, compInfo, readCups, finalsOf, describeComp, nationName, type Cup } from './fc27comps'
 
 export interface Assets { meta: Meta; names: Names; nations: Record<string, string>; vm: ValueModel }
 export async function decodeSave(buf: ArrayBuffer, a: Assets, overrides: Record<string, string>, names27: () => Promise<Record<string, string>>, stage: (s: string) => void = () => {}): Promise<World> {
@@ -16,13 +17,18 @@ export async function decodeSave(buf: ArrayBuffer, a: Assets, overrides: Record<
     const [n27] = await Promise.all([names27().catch(() => ({}))])
     stage('Building players and clubs…')
     // Season stats and league tables live in the competitions section; a failure there must not stop the save opening.
-    let seasonStats, competitions, standings, finals
+    let seasonStats, competitions, standings, finals, cups: Cup[] | undefined
     const today = readCareerDate(u) ?? undefined
     try {
-      seasonStats = readSeasonStats(u); competitions = nameCompetitions(seasonStats, tables); standings = readLeagueTables(u, tables)
-      const teamIds = new Set(tables.teams.map(r => r.teamid as number)); finals = readFinals(u, seasonStats, competitions, id => teamIds.has(id), today ? new Date(Date.UTC(Math.floor(today / 10000), Math.floor(today / 100) % 100 - 1, today % 100)) : undefined)
+      const teamIds = new Set(tables.teams.map(r => r.teamid as number)), valid = (id: number) => teamIds.has(id)
+      // The competition structure (stages, groups, ties) names cups properly and gives finals directly.
+      let info: ReturnType<typeof compInfo> | undefined
+      try { const objs = readCompObjects(u); info = compInfo(objs); cups = readCups(u, objs, valid) } catch { cups = undefined }
+      seasonStats = readSeasonStats(u); competitions = nameCompetitions(seasonStats, tables, info); standings = readLeagueTables(u, tables)
+      if (info) for (const c of cups ?? []) if (!competitions.has(c.comp)) { const ci = info.get(c.comp); if (ci) { const [name, kind] = describeComp(ci); competitions.set(c.comp, { id: c.comp, name, kind, nation: nationName(ci.nation) || undefined, teams: new Set(c.stages.flatMap(s => s.groups.flatMap(g => g.rows.map(r => r.team)))).size }) } }
+      finals = cups?.length ? finalsOf(cups) : readFinals(u, seasonStats, competitions, valid, today ? new Date(Date.UTC(Math.floor(today / 10000), Math.floor(today / 100) % 100 - 1, today % 100)) : undefined)
     } catch { /* older or unexpected layout */ }
-    return buildWorld(tables, a.names, a.nations, a.vm, overrides, { version: 27, title: u.title, names27: n27, recentRatings: readRecentRatings(u, ids), today, seasonStats, competitions, standings, finals })
+    return buildWorld(tables, a.names, a.nations, a.vm, overrides, { version: 27, title: u.title, names27: n27, recentRatings: readRecentRatings(u, ids), today, seasonStats, competitions, standings, finals, cups })
   }
   stage('Building players and clubs…')
   return buildWorld(tables, a.names, a.nations, a.vm, overrides, { version: 26, title: u.title })

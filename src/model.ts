@@ -1,5 +1,6 @@
 import { rateTeam, type TeamRating } from './teamrating'
 import type { CompStat, Competition, Standing } from './fc27stats'
+import type { Cup } from './fc27comps'
 import type { Row } from './parser'
 import { rawScores, groupStats, finalize, type ArchetypeResult } from './archetypes'
 import { decodeRoles, type PlayerRole } from './roles'
@@ -92,7 +93,7 @@ export interface Career {
 }
 export interface YouthPlayer { id: number; name: string; player?: Player; months: number | null; variance: number | null; swing: number | null; tier: number | null; raw: Row }
 export interface TransferEvent { playerId: number; fromId: number; toId: number; date: number; kind: 'transfer' | 'intlRetirement' }
-export interface World { version: 26 | 27; title: string; competitions: Map<number, Competition>; finals: { comp: number; winner: number; runnerUp: number; score: string }[]; managers: Map<number, string>; events: TransferEvent[]; youth: YouthPlayer[]; scouts: Row[]; players: Player[]; teams: Team[]; leagues: League[]; career: Career; playerById: Map<number, Player>; teamById: Map<number, Team> }
+export interface World { version: 26 | 27; title: string; competitions: Map<number, Competition>; finals: { comp: number; winner: number; runnerUp: number; score: string }[]; cups: Cup[]; managers: Map<number, string>; events: TransferEvent[]; youth: YouthPlayer[]; scouts: Row[]; players: Player[]; teams: Team[]; leagues: League[]; career: Career; playerById: Map<number, Player>; teamById: Map<number, Team> }
 
 const ATTR_KEYS = ['acceleration','sprintspeed','positioning','finishing','shotpower','longshots','volleys','penalties','vision','crossing','freekickaccuracy','shortpassing','longpassing','curve','dribbling','agility','balance','reactions','ballcontrol','composure','interceptions','headingaccuracy','defensiveawareness','standingtackle','slidingtackle','jumping','stamina','strength','aggression','gkdiving','gkhandling','gkkicking','gkpositioning','gkreflexes']
 export const ATTR_GROUPS: [string, string[]][] = [
@@ -152,7 +153,7 @@ export interface BuildOptions { version?: 26 | 27; names27?: Record<string, stri
   today?: number
   /** FC 27: this season's stats per player and competition, competition names, and current league tables. */
   seasonStats?: Map<number, CompStat[]>; competitions?: Map<number, Competition>; standings?: Map<number, Standing>
-  finals?: { comp: number; winner: number; runnerUp: number; score: string }[] }
+  finals?: { comp: number; winner: number; runnerUp: number; score: string }[]; cups?: Cup[] }
 export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Record<string, string>, vm: ValueModel, overrides: Record<string, string> = {}, opts: BuildOptions = {}): World {
   const fc27 = opts.version === 27
   const dc = new Map<number, string>(); for (const r of t.dcplayernames ?? []) dc.set(r.nameid as number, r.name as string)
@@ -398,5 +399,5 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
     date: r.eventdate as number, kind: (r.eventid === 5 ? 'transfer' : 'intlRetirement') as 'transfer' | 'intlRetirement',
   })).sort((a, b) => b.date - a.date)
   const managers = new Map<number, string>(); for (const r of (t.manager ?? []).slice().sort((a, b) => Number(b.managerid === 9999) - Number(a.managerid === 9999))) { const n = String(r.commonname || `${r.firstname ?? ''} ${r.surname ?? ''}`).trim(); if (n && !managers.has(r.teamid as number)) managers.set(r.teamid as number, n) }
-  return { version: fc27 ? 27 : 26, title: opts.title ?? "", competitions: opts.competitions ?? new Map(), finals: opts.finals ?? [], managers, events, players, teams, leagues, career, playerById, teamById, youth, scouts: t.career_scouts ?? [] }
+  return { version: fc27 ? 27 : 26, title: opts.title ?? "", competitions: opts.competitions ?? new Map(), finals: opts.finals ?? [], cups: opts.cups ?? [], managers, events, players, teams, leagues, career, playerById, teamById, youth, scouts: t.career_scouts ?? [] }
 }
