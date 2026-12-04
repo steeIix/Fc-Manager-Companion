@@ -240,3 +240,74 @@ FC 27 career saves open alongside FC 26 ones; the rail shows which game the save
 - **The date:** it is now read from the save itself. The `mrdp` section starts with the in-game day as a yyyymmdd number (`readCareerDate` in `src/fc27.ts`). Checked on three saves: 30 May 2027, 14 Jun 2027 and 29 Jun 2031.
 - **The season:** it follows from the date. The season turns over on 1 July, and season 1 is 2026/27.
 - **Fixing older saves:** Games & saves has **Re-read saved files**, which decodes every stored save again with the current version. That fixes saves that were stored with the wrong date or season.
+
+## FC 27 season stats and live league tables (v37)
+
+FC 27 keeps every player's season numbers per competition in the save's `mecf` section (`src/fc27stats.ts`).
+
+**How it was worked out**
+- One save was edited in the Live Editor (Esposito's UCL goals and assists), then compared with the unedited save.
+- Checked against the Live Editor's Season Stats for all five of his competitions, and against in-game squad totals for five Real Madrid players.
+
+**Player stats**
+- **Storage:** a counted block of 64-byte records, one per player per competition.
+- **Fields** (bit offsets, least significant bit first):
+  - 8–25: club or nation ID + 1
+  - 26–44: player ID + 1
+  - 45–54: competition ID
+  - byte 9: sum of match ratings ×10 (u16)
+  - byte 12: goals
+  - 105–110: yellow cards
+  - 111–113: red cards
+  - 117–123: appearances
+  - 131–137: assists
+  - 162–167: clean sheets
+- **Average rating:** shown like the game, the rating sum divided by apps and truncated to one decimal.
+
+**Competitions**
+- The game's own IDs, which appear stable across careers.
+- A competition whose clubs are exactly one domestic league is named after that league.
+- Cups, continental and international competitions use a small name table. Unknown IDs are described from their clubs ("Spain cup", "Germany Super Cup").
+
+**League tables**
+- FC 27 only writes the database's league table at season end; mid-season it's all zeros.
+- Current tables are read from the standings rows in the same section: home and away W/D/L/GF/GA and points per club.
+- For each league, the app uses the run of rows that covers exactly its clubs.
+
+**Shown in the app**
+- **Player card:** a "This season" table per competition (apps, goals, assists, clean sheets, cards, average) with a club total.
+- **Squads:** a Season column (apps · goals · assists in club competitions).
+- **League pages:** This season's leaders (top scorers, assists, average rating, keeper clean sheets) and W/D/L/GD in the table.
+
+**Coverage:** FC 27 tracks player stats only in its more detailed simulation leagues, plus cups, Europe and international tournaments. Other leagues say so on their page.
+
+## Seasons, awards and club history (v38)
+
+A game now keeps **one save per season**, keyed like the game ("2031/32"). Importing a newer save of the same season replaces the older one; existing games are tidied once the first time they're opened. Each stored save carries a compact season record (`src/season.ts`, `SeasonRec`): every player's per-competition stats, the league tables, cup finals and managers.
+
+**When to save:** after the last league match, before the new season starts in July. That captures the final tables, the finals and full award races. Older saves can be given a record with *Games & saves → Re-read saved files*.
+
+**Seasons & awards page** (`src/Seasons.tsx`)
+- **League tables:** FC 27-style table with zone strips (Champion, Champions League, Europa League, Conference League, promotion and relegation spots) for each league, following the usual UEFA allocation (England, Spain, Italy, Germany: 4 UCL places; France 3; Netherlands 2; Portugal and Belgium 1 plus qualifying). European Performance Spots and cup-winner places aren't modelled.
+- **League awards** (each tracked league): Player of the Season (best average, at least half the games), Golden Boot, Playmaker (assists), Golden Glove (keeper clean sheets), Young Player of the Season (under 21). Shown "as it stands" until the season ends.
+- **Ballon d'Or & trophies:**
+  - **Ballon d'Or:** KIARIKA Career Mode Overhaul (FC 27 v1.2) bonuses: league title +30, Champions League +35, league top scorer +45 (2nd +28), top assists +40 (2nd +25). On top so the whole field ranks: 2 per goal, 1.5 per assist, 20 × (avg − 6.8), 1.5 per clean sheet for keepers, +25 for winning the World Cup or Euro. All competitions, club and country; 10+ apps. Click a name for the breakdown.
+  - **Kopa Trophy:** best under-21 by Ballon d'Or score.
+  - **Yashin Trophy:** 3 × clean sheets + 25 × (avg − 6.5) + 15 per title.
+  - **Gerd Müller Trophy:** most goals, club and country.
+  - **Club of the Year:** league title +40 and points per game × 15, both weighted by league strength (big five 1, Netherlands/Portugal 0.7, Belgium/Turkey/Scotland/Americas 0.55, other top flights 0.4, second tiers 0.2–0.35); UCL +40, UEL +20, UECL +12, domestic cups +12 (weighted), super cups +4.
+  - **Johan Cruyff Trophy (Coach of the Year):** the club score plus goal difference per game × 6 (weighted), for clubs with a named manager.
+- **Hall of fame:** every season's winners: the trophies above, Champions League winner, and each league's champion and award winners.
+
+**National-team stats:** FC 27 keeps the last World Cup and Euro in the save until the next edition. Each edition is credited to the season that ended that summer (Euro 2028 → 2027/28), taken from the latest save holding it; qualifiers and other national-team competitions are left out. League tables and club reviews never include national-team games. The player card shows them with the year, greyed out and outside the totals when they're from an earlier season, plus an "All competitions (club + country)" total.
+
+**Cup finals:** read from the standings rows. Penalty shoot-outs are recorded as a win, so they resolve. A final only counts once it's been played: the two finalists stand alone at the top for games played (super cups, domestic cups), a World Cup/Euro is complete, or a continental cup has reached the end of the season (from mid-May).
+
+**Club pages**
+- **Today · date · season:** the squad as it is in the open save (was Overview).
+- **Season review:** final position and zone, P W D L GF GA Pts, trophies and lost finals, awards won by the club's players and manager, and squad stats in club competitions (apps, goals, assists, clean sheets, average, goals per competition). Pick any stored season.
+- **History:** one row per season: league, position, record, goal difference, points, top scorer, trophies and awards. Click a season to open its review.
+
+**Player names in FC 27:** generated players (regens) and new real players are named from FC 27's name dictionary, rebuilt by lining up real players' name IDs with their known names, checked against the dictionary's alphabetical order (`n<id>` keys in `public/data/names-fc27.json`). About 80% of previously unnamed players now get a full or partial name (a missing part shows as "?"). The rest still show as `Unknown #id` and can be renamed with the pencil on the player card.
+
+**Fixes:** season totals and the club total now use rating points over rated matches, like the game. Supercopa de España is named.

@@ -1,10 +1,16 @@
 import type { World } from './model'
+import { seasonLabel } from './model'
+import { recFromWorld, seasonKeyOf, type SeasonRec } from './season'
 export interface PSnap { id: number; n: string; ovr: number; pot: number; age: number; birth?: string; contract?: number | null; pos: string; t: number; team: string; v: number; g: number; ar?: string; rk?: number }
 /** ovr = the game's stored rating; cr = Companion squad rating (saves from v30 on). */
 export interface TSnap { id: number; n: string; ovr: number; v: number; lg: string; cr?: number; rk?: number }
 export interface Snapshot {
   /** Game version of the save (26 when missing). */
   ver?: number
+  /** Season this save belongs to ("2031/32"); a game keeps one save per season. */
+  seasonKey?: string
+  /** The season's stats, tables, finals and managers (v38+; older saves get it from Re-read saved files). */
+  rec?: SeasonRec
   events?: { p: number; f: number; t: number; d: number; k: string }[]; order?: number; history?: HistoryFinish[]; id: string; gameId?: string; label: string; fileName: string; savedAt: number; asOf: number; season: number; manager: string; clubId: number; club: string; players: PSnap[]; teams: TSnap[] }
 export type SnapMeta = Omit<Snapshot, 'players' | 'teams'> & { playerCount: number }
 export interface HistoryFinish { season: number; team: number; league: number; position: number; completed: boolean }
@@ -44,7 +50,7 @@ export async function transact<T>(stores: string[], mode: IDBTransactionMode, wo
 const tx = <T,>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>) => transact([store], mode, t => work(t.objectStore(store)))
 export function fromWorld(w: World, fileName: string, gameId = 'legacy'): Snapshot {
   const c = w.career
-  return { id: crypto.randomUUID(), ver: w.version, gameId, label: '', fileName, savedAt: Date.now(), asOf: c.asOf.getTime(), season: c.season, manager: c.manager, clubId: c.clubId, club: c.club?.name ?? '',
+  return { id: crypto.randomUUID(), ver: w.version, seasonKey: seasonKeyOf(w), rec: recFromWorld(w), gameId, label: '', fileName, savedAt: Date.now(), asOf: c.asOf.getTime(), season: c.season, manager: c.manager, clubId: c.clubId, club: c.club?.name ?? '',
     events: w.events.map(e => ({ p: e.playerId, f: e.fromId, t: e.toId, d: e.date, k: e.kind })),
     players: w.players.map(p => ({ id: p.id, n: p.name, ovr: p.ovr, pot: p.pot, age: p.age, birth: p.birth, contract: p.contractUntil || null, pos: p.pos, t: p.teamId, team: p.team, v: p.value, g: p.gender, ar: p.archetype.label, rk: p.rank })),
     history: c.history.map(h => ({ season: Number(h.season), team: Number(h.teamid), league: Number(h.leagueid), position: Number(h.tableposition), completed: Number(h.season) < c.season })),
@@ -144,7 +150,31 @@ export function recordedSnapshot(s: Snapshot): Snapshot {
   const { dateSource, originalAsOf, derivedDataStale, ...rest } = s as Snapshot & {dateSource?: string; originalAsOf?: number; derivedDataStale?: boolean}
   return { ...rest }
 }
-export const snapshotTitle = (s: { order?: number; label: string }) => `Save ${s.order ?? '?'}${s.label ? ` · ${s.label}` : ''}`
+/** A save's season: stored key, else from its date (FC 27) or the career's season count (FC 26). */
+export function keyOf(s: { seasonKey?: string; ver?: number; asOf: number; season: number }): string {
+  if (s.seasonKey) return s.seasonKey
+  if ((s.ver ?? 26) === 27) { const d = new Date(s.asOf), y = d.getUTCFullYear(), start = d.getUTCMonth() >= 6 ? y : y - 1; return `${start}/${String(start + 1).slice(2)}` }
+  return seasonLabel(s.season)
+}
+export const snapshotTitle = (s: { order?: number; label: string; seasonKey?: string; ver?: number; asOf?: number; season?: number }) =>
+  `${s.asOf != null ? keyOf(s as { asOf: number; season: number }) : `Save ${s.order ?? '?'}`}${s.label ? ` · ${s.label}` : ''}`
+
+/**
+ * One save per season: the latest save of a season replaces the earlier ones (their stored files go too).
+ * Returns what was removed. A save without club stats never replaces one that has them.
+ */
+export async function keepOnePerSeason(gameId: string): Promise<string[]> {
+  const all = await allSnapshots(gameId), groups = new Map<string, Snapshot[]>()
+  for (const s of all) { const k = keyOf(s); (groups.get(k) ?? groups.set(k, []).get(k)!).push(s) }
+  const removed: string[] = []
+  const hasStats = (s: Snapshot) => (s.rec?.stats.length ?? 0) > 0
+  for (const [k, list] of groups) {
+    if (list.length < 2) continue
+    const keep = list.slice().sort((a, b) => Number(hasStats(b)) - Number(hasStats(a)) || b.asOf - a.asOf || b.savedAt - a.savedAt)[0]
+    for (const s of list) if (s !== keep) { await deleteSnapshot(s.id); removed.push(`${k} (${new Date(s.asOf).toISOString().slice(0, 10)})`) }
+  }
+  return removed
+}
 export const historyKey = (season:number,team:number,league:number) => `${season}:${team}:${league}`
 export function recoverFinish(history: HistoryFinish[], season:number,team:number,league:number): number | null {
   const positions = new Set(history.filter(h=>h.completed && h.season===season && h.team===team && h.league===league && h.position>0).map(h=>h.position))

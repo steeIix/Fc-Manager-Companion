@@ -5,9 +5,13 @@ import { Snapshots } from './Snapshots'
 import { Transfers } from './Transfers'
 import { Market } from './Market'
 import { Rankings } from './Rankings'
+import { Seasons, useSeasons, ClubSeasonReview, ClubHistory } from './Seasons'
+import { seasonKeyOf, editionOf } from './season'
 import { buildInWorker } from './loader'
+import { keepOnePerSeason, keyOf } from './snapshots'
 import { decodeSave } from './decode'
 import { GROWTH_PROFILES } from './fc27'
+import type { CompStat } from './fc27stats'
 import { fromWorld, saveWithFile, getSnapshot, getSavedFile, saveSnapshot, allSnapshots, setHistoryPosition, recoverFinish, historyKey, type HistoryFinish, listGames, toggleTarget, type Game } from './snapshots'
 import { Games, Timeline, Youth, Planner, Shortlist } from './Features'
 import { depthIndex, opportunity, lineupIndex, inSavedXI, suitors } from './planning'
@@ -100,7 +104,7 @@ function useTheme() {
 }
 const ThemeButton = ({ t }: { t: { theme: string; toggle: () => void } }) => <button className="theme-btn" onClick={t.toggle} aria-label="Toggle dark mode">{t.theme === 'dark' ? '☀ Light' : '☾ Dark'}</button>
 
-type View = { kind: 'market' } | { kind: 'transfers' } | { kind: 'games' } | { kind: 'shortlist' } | { kind: 'snapshots' } | { kind: 'leagues' } | { kind: 'league'; id: number } | { kind: 'club'; id: number } | { kind: 'players' } | { kind: 'my' } | { kind: 'me' } | { kind: 'rankings' }
+type View = { kind: 'market' } | { kind: 'transfers' } | { kind: 'games' } | { kind: 'shortlist' } | { kind: 'snapshots' } | { kind: 'leagues' } | { kind: 'league'; id: number } | { kind: 'club'; id: number } | { kind: 'players' } | { kind: 'my' } | { kind: 'me' } | { kind: 'rankings' } | { kind: 'seasons' }
 
 const Rating = ({ v }: { v: number }) => <span className={'rt ' + (v >= 85 ? 'r5' : v >= 78 ? 'r4' : v >= 70 ? 'r3' : v >= 60 ? 'r2' : 'r1')}>{v}</span>
 const Pos = ({ p }: { p: string }) => <span className={'pos ' + posGroup(p).toLowerCase()}>{p}</span>
@@ -116,7 +120,7 @@ function StarButton({ p }: { p: Player }) { const targets = useContext(TargetCon
 const motionOn = () => { try { return localStorage.getItem('fc26-motion') !== 'off' } catch { return true } }
 function setMotion(on: boolean) { try { localStorage.setItem('fc26-motion', on ? 'on' : 'off') } catch {} document.documentElement.dataset.motion = on ? 'on' : 'off' }
 if (typeof document !== 'undefined') document.documentElement.dataset.motion = motionOn() ? 'on' : 'off'
-const SIMPLE_VIEWS = ['market', 'transfers', 'games', 'shortlist', 'snapshots', 'leagues', 'players', 'my', 'me', 'rankings'] as const
+const SIMPLE_VIEWS = ['market', 'transfers', 'games', 'shortlist', 'snapshots', 'leagues', 'players', 'my', 'me', 'rankings', 'seasons'] as const
 function viewToHash(v: View, playerId?: number) {
   const base = 'id' in v ? `#/${v.kind}/${v.id}` : `#/${v.kind}`
   return playerId ? `${base}/p/${playerId}` : base
@@ -160,6 +164,7 @@ export default function App() {
   const [sel, setSel] = useState<Player | null>(null)
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
+  const [notice, setNotice] = useState('')
   const [snapId, setSnapId] = useState<string>()
   const [snapTick, setSnapTick] = useState(0)
   const prev = usePrevSnapshot(game?.id, snapId, snapTick)
@@ -200,7 +205,7 @@ export default function App() {
   async function load(file: File, existingId?: string, selectedGame?: Game, restoring = false) {
     if (loadingFile.current) return
     loadingFile.current = true
-    setErr(''); setBusy('Reading save…')
+    setErr(''); setNotice(''); setBusy('Reading save…')
     try {
       const active = selectedGame ?? game
       if (!active) throw new Error('Select or create a game before opening a save.')
@@ -219,7 +224,12 @@ export default function App() {
         // FC 26 and FC 27 worlds don't share IDs or seasons, so keep them in separate games.
         const prior = await allSnapshots(active.id), other = prior.find(x => (x.ver ?? 26) !== w.version)
         if (other && !window.confirm(`This is an FC ${w.version} save, but "${active.name}" already holds FC ${other.ver ?? 26} saves. Comparisons between them won't line up.\n\nOK adds it anyway. Cancel stops so you can create a new game for this career in Games & saves.`)) throw new Error(`Not added: create a new game for your FC ${w.version} career in Games & saves, then import the save there.`)
-        const s = fromWorld(w, file.name, active.id); await saveWithFile(s, buf); setSnapId(s.id); rememberOpen(active.id, s.id); setSnapTick(x => x + 1); navigator.storage?.persist?.().catch(() => {}) }
+        const s = fromWorld(w, file.name, active.id); await saveWithFile(s, buf)
+        // One save per season: a newer save of the same season replaces the older one.
+        const dropped = await keepOnePerSeason(active.id)
+        const kept = (await allSnapshots(active.id)).find(x => x.id === s.id) ? s.id : (await allSnapshots(active.id)).find(x => keyOf(x) === s.seasonKey)?.id ?? s.id
+        setSnapId(kept); rememberOpen(active.id, kept); setSnapTick(x => x + 1); navigator.storage?.persist?.().catch(() => {})
+        if (dropped.length) setNotice(`Saved as ${s.seasonKey}. Replaced the earlier save of that season.`) }
       const home: View = w.career.mode === 'player' && w.career.me ? { kind: 'me' } : w.career.club ? { kind: 'my' } : { kind: 'leagues' }
       // A reopened tab goes back to the screen in its address; a freshly opened save starts at home.
       const target = restoring ? fromHash.current : null
@@ -253,6 +263,7 @@ export default function App() {
           {c.me && <button className={view.kind === 'me' ? 'on' : ''} onClick={() => setView({ kind: 'me' })}>My player</button>}
           {c.club && <button className={view.kind === 'my' ? 'on' : ''} onClick={() => setView({ kind: 'my' })}>My club</button>}
           <button className={view.kind === 'leagues' || view.kind === 'league' ? 'on' : ''} onClick={() => setView({ kind: 'leagues' })}>Leagues &amp; clubs</button>
+          <button className={view.kind === 'seasons' ? 'on' : ''} onClick={() => setView({ kind: 'seasons' })}>Seasons &amp; awards</button>
           <button className={view.kind === 'rankings' ? 'on' : ''} onClick={() => setView({ kind: 'rankings' })}>Strongest clubs</button>
           <button className={view.kind === 'players' ? 'on' : ''} onClick={() => setView({ kind: 'players' })}>Player search</button>
           <button className={view.kind === 'market' ? 'on' : ''} onClick={() => setView({ kind: 'market' })}>Market finder</button>
@@ -263,12 +274,14 @@ export default function App() {
       </aside>
       <main className="main">
         {err && <p className="err" role="alert">{err}</p>}{busy && <p role="status">{busy}</p>}
+        {notice && <p className="notice" role="status">{notice} <button className="text-btn" onClick={() => setNotice('')}>Dismiss</button></p>}
         {view.kind === 'games' && gamePanel}
         {view.kind === 'shortlist' && game && <Shortlist game={game} world={world} pick={setSel} toggle={toggle} refresh={snapTick} />}
         {view.kind === 'leagues' && <Leagues world={world} open={id => setView({ kind: 'league', id })} />}
         {view.kind === 'league' && <LeagueView league={world.leagues.find(l => l.id === view.id)!} back={() => setView({ kind: 'leagues' })} open={id => setView({ kind: 'club', id })} userClub={c.clubId} pick={setSel} world={world} />}
-        {view.kind === 'club' && <ClubView team={world.teamById.get(view.id)!} world={world} back={() => setView({ kind: 'league', id: world.teamById.get(view.id)!.leagueId })} pick={setSel} />}
+        {view.kind === 'club' && <ClubView team={world.teamById.get(view.id)!} world={world} back={() => setView({ kind: 'league', id: world.teamById.get(view.id)!.leagueId })} pick={setSel} gameId={game?.id} />}
         {view.kind === 'rankings' && <Rankings world={world} prevTeams={prev?.teams} prevLabel={prev?.label} openClub={id => setView({ kind: 'club', id })} pick={setSel} />}
+        {view.kind === 'seasons' && <Seasons world={world} gameId={game?.id} pick={setSel} openClub={id => setView({ kind: 'club', id })} />}
         {view.kind === 'players' && <Search world={world} pick={setSel} openClub={id => setView({ kind: 'club', id })} />}
         {view.kind === 'market' && <Market world={world} prev={prev?.map ?? null} openClub={id => setView({ kind: 'club', id })} pick={setSel} />}
         {view.kind === 'transfers' && <Transfers world={world} gameId={game?.id} refresh={snapTick} openClub={id => setView({ kind: 'club', id })} pick={id => { const p = world.playerById.get(id); if (p) setSel(p) }} />}
@@ -344,24 +357,42 @@ function LeagueBest({ league, open, pick, world }: { league: League; open: (id: 
   </>
 }
 
+function LeagueLeaders({ league, pick, world }: { league: League; pick: (p: Player) => void; world: World }) {
+  const comp = [...world.competitions.values()].find(c => c.kind === 'league' && c.leagueId === league.id)
+  const rows = useMemo(() => !comp ? [] : world.players.flatMap(p => (p.seasonStats ?? []).filter(s => s.comp === comp.id).map(s => ({ p, s }))), [world, comp])
+  if (!comp) return <p className="dim" style={{ marginTop: 28 }}>The game doesn't keep player stats for this league in this save (FC 27 tracks them only for its more detailed simulation leagues).</p>
+  const minApps = Math.max(3, Math.round(Math.max(0, ...rows.map(r => r.s.apps)) / 3))
+  const boards: [string, (r: { s: CompStat }) => number, (r: { s: CompStat }) => string, (r: { s: CompStat }) => boolean][] = [
+    ['Top scorers', r => r.s.goals * 1000 - r.s.apps, r => `${r.s.goals}`, r => r.s.goals > 0],
+    ['Most assists', r => r.s.assists * 1000 - r.s.apps, r => `${r.s.assists}`, r => r.s.assists > 0],
+    ['Best average rating', r => r.s.rating ?? 0, r => (r.s.avg ?? 0).toFixed(2), r => r.s.apps >= minApps],
+    ['Clean sheets (keepers)', r => r.s.cs * 1000 - r.s.apps, r => `${r.s.cs}`, r => r.s.cs > 0 && (world.playerById.get((r as any).p.id)?.pos === 'GK')],
+  ]
+  return <section className="leaders"><h2>This season's leaders</h2><p className="sub">{comp.name} · {rows.length.toLocaleString()} players have played · ratings need {minApps}+ apps</p>
+    <div className="leader-grid">{boards.map(([title, score, show, keep]) => <div key={title} className="leader-card"><h3>{title}</h3><ol>
+      {rows.filter(keep).sort((a, b) => score(b) - score(a)).slice(0, 8).map(({ p, s }) => <li key={p.id} onClick={() => pick(p)}><span className="ln">{p.name}<small>{world.teamById.get(s.team)?.name ?? p.team} · {s.apps} apps</small></span><b>{show({ s })}</b></li>)}
+    </ol></div>)}</div></section>
+}
+
 function LeagueView({ league, back, open, userClub, pick, world }: { league: League; back: () => void; open: (id: number) => void; userClub: number; pick: (p: Player) => void; world: World }) {
   const hasTable = league.teams.some(t => t.played > 0)
-  const { sorted, Th } = useSort(league.teams, hasTable ? 'pos' : 'ovr', (t, k) => k === 'pos' ? -(t.tablePos || 99) : k === 'name' ? t.name : k === 'gameOvr' ? t.game.ovr : k === 'ovr' ? (t.rating?.score ?? t.ovr) : (t as any)[k], true)
+  const { sorted, Th } = useSort(league.teams, hasTable ? 'pos' : 'ovr', (t, k) => k === 'pos' ? -(t.tablePos || 99) : k === 'gd' ? t.gf - t.ga : k === 'name' ? t.name : k === 'gameOvr' ? t.game.ovr : k === 'ovr' ? (t.rating?.score ?? t.ovr) : (t as any)[k], true)
   return <>
     <div className="crumb"><button onClick={back}>Leagues</button><span>/</span><span>{league.name}</span></div>
     <h1>{league.name}</h1>
     <p className="sub">{league.teams.length} clubs · average rating {league.avgOvr}{league.women ? ' · women\'s competition' : ''}</p>
     <Table className="tbl"><thead><tr>
       {hasTable && <Th id="pos" label="#" num />}<Th id="name" label="Club" /><Th id="ovr" label="OVR" num /><Th id="gameOvr" label="In-game" num /><Th id="att" label="ATT" num /><Th id="mid" label="MID" num /><Th id="def" label="DEF" num /><th>Stars</th><Th id="squadValue" label="Squad value" num /><Th id="worth" label="Club worth" num /><Th id="squadSize" label="Squad" num /><Th id="avgAge" label="Avg age" num />
-      {hasTable && <><Th id="played" label="P" num /><Th id="points" label="Pts" num /></>}
+      {hasTable && <><Th id="played" label="P" num /><Th id="w" label="W" num /><Th id="d" label="D" num /><Th id="l" label="L" num /><Th id="gd" label="GD" num /><Th id="points" label="Pts" num /></>}
     </tr></thead><tbody>
       {sorted.map(t => <tr key={t.id} className={'click' + (t.id === userClub ? ' user' : '')} onClick={() => open(t.id)}>
         {hasTable && <td className="num dim">{t.tablePos || '–'}</td>}
         <td className="name"><span className="with-crest"><Logo team={t} size={22} />{t.name}</span></td><td className="num" title={t.rating ? `Companion rating ${t.rating.score}` : undefined}><Rating v={t.ovr} /></td><td className="num dim">{t.game.ovr}</td><td className="num">{t.att}</td><td className="num">{t.mid}</td><td className="num">{t.def}</td>
         <td><Stars n={t.stars} /></td><td className="num">{fmtMoney(t.squadValue)}</td><td className="num">{t.worth ? fmtMoney(t.worth) : '–'}</td><td className="num">{t.squadSize}</td><td className="num">{t.avgAge}</td>
-        {hasTable && <><td className="num">{t.played}</td><td className="num"><b>{t.points}</b></td></>}
+        {hasTable && <><td className="num">{t.played}</td><td className="num dim">{t.w}</td><td className="num dim">{t.d}</td><td className="num dim">{t.l}</td><td className="num dim">{t.gf - t.ga > 0 ? '+' : ''}{t.gf - t.ga}</td><td className="num"><b>{t.points}</b></td></>}
       </tr>)}
     </tbody></Table>
+    {world.version === 27 && <LeagueLeaders league={league} pick={pick} world={world} />}
     <LeagueBest league={league} open={open} pick={pick} world={world} />
   </>
 }
@@ -431,7 +462,7 @@ function Roster({ players, world, pick, wages, highlight }: { players: Player[];
   let lastGrp = ''
   return <>
     <div className="bar"><span style={{ color: 'var(--ink-2)' }}>Order by</span><div className="seg">{(['pos', 'ovr', 'pot', 'value', 'age', 'nation'] as const).map(k => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{{ pos: 'Position', ovr: 'Overall', pot: 'Potential', value: 'Value', age: 'Age', nation: 'Nationality' }[k]}</button>)}</div><span className="count">{players.length} players</span></div>
-    <Table className="tbl"><thead><tr><th className="num">#</th><th>Player</th><th>Pos</th><th>Also</th><th className="num">Age</th><th className="num">Rank</th><th>Class</th><th>Archetype</th><th className="num">OVR</th><th className="num">POT</th><th className="num">Value</th>{wages && <th className="num">Wage / wk</th>}<th className="num">Contract</th>{world.version !== 27 && <th className="num">Goals</th>}</tr></thead><tbody>
+    <Table className="tbl"><thead><tr><th className="num">#</th><th>Player</th><th>Pos</th><th>Also</th><th className="num">Age</th><th className="num">Rank</th><th>Class</th><th>Archetype</th><th className="num">OVR</th><th className="num">POT</th><th className="num">Value</th>{wages && <th className="num">Wage / wk</th>}<th className="num">Contract</th>{world.version !== 27 ? <th className="num">Goals</th> : <th className="num" title="This season, club competitions: apps · goals · assists">Season</th>}</tr></thead><tbody>
       {rows.map(p => {
         const g = mode === 'pos' ? posGroup(p.pos) : mode === 'nation' ? p.nation : ''
         const label = mode === 'nation' ? `${g} · ${natCount.get(g)} player${natCount.get(g) === 1 ? '' : 's'}` : ({ GK: 'Goalkeepers', DEF: 'Defenders', MID: 'Midfielders', ATT: 'Forwards' } as Record<string, string>)[g]
@@ -443,18 +474,26 @@ function Roster({ players, world, pick, wages, highlight }: { players: Player[];
           <td><Pos p={p.pos} /></td><td className="dim">{p.positions.slice(1).join(' ')}</td><td className="num">{p.age}</td><td className="num"><RankTag p={p} was={prev?.map.get(p.id)?.rk} /></td><td><ClassTag p={p} /></td><td className="arch-cell" title={p.nation}>{p.archetype.roleLabel ?? p.archetype.label}</td>
           <td className="num"><Rating v={p.ovr} /></td><td className="num"><Rating v={p.pot} /></td><td className="num">{fmtMoney(p.value)}<Delta now={p.value} was={prev?.map.get(p.id)?.v} money /></td>
           {wages && <td className="num">{p.wage != null ? fmtMoney(p.wage) : '–'}</td>}
-          <td className="num">{p.contractUntil || '–'}<small className="sub-nation" title={`Joined ${p.joinedLabel}`}>{p.tenure} at club</small></td>{world.version !== 27 && <td className="num dim">{p.leagueGoals}</td>}
+          <td className="num">{p.contractUntil || '–'}<small className="sub-nation" title={`Joined ${p.joinedLabel}`}>{p.tenure} at club</small></td>{world.version !== 27 ? <td className="num dim">{p.leagueGoals}</td> : <td className="num dim season-cell">{p.seasonStats ? (() => { const t = seasonTotals(p, world); return <>{t.apps}<i> apps · </i><b>{t.goals}</b><i>g · </i>{t.assists}<i>a</i></> })() : '–'}</td>}
         </tr></Fragment>
       })}
     </tbody></Table>
   </>
 }
 
-function ClubView({ team, world, back, pick }: { team: Team; world: World; back: () => void; pick: (p: Player) => void }) {
+/** "Today · 4 Dec 2026 · 2026/27": the club as it is in the open save. */
+const todayLabel = (w: World) => `Today · ${fmtDate(w.career.asOf)} · ${seasonKeyOf(w)}`
+function ClubView({ team, world, back, pick, gameId }: { team: Team; world: World; back: () => void; pick: (p: Player) => void; gameId?: string }) {
+  const [tab, setTab] = useState<'today' | 'review' | 'history'>('today'), [reviewKey, setReviewKey] = useState<string>()
+  const seasons = useSeasons(world, gameId)
+  useEffect(() => { setTab('today') }, [team.id])
   return <>
     <div className="crumb"><button onClick={back}>{team.league}</button><span>/</span><span>{team.name}</span></div>
     <ClubHeader t={team} world={world} />
-    <Roster players={team.players} world={world} pick={pick} wages={team.id === world.career.clubId || world.version === 27} />
+    <div className="seg club-tabs">{([['today', todayLabel(world)], ['review', 'Season review'], ['history', 'History']] as const).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+    {tab === 'today' && <Roster players={team.players} world={world} pick={pick} wages={team.id === world.career.clubId || world.version === 27} />}
+    {tab === 'review' && <ClubSeasonReview teamId={team.id} world={world} seasons={seasons} initial={reviewKey} pick={pick} />}
+    {tab === 'history' && <ClubHistory teamId={team.id} world={world} seasons={seasons} open={k => { setReviewKey(k); setTab('review') }} />}
   </>
 }
 
@@ -530,7 +569,8 @@ function MyPlayer({ me, world, gameId, refresh, pick, openClub }: { me: Player; 
 }
 
 function MyClub({ world, open, pick, game, onGameChange }: { game: Game | null; onGameChange: (g:Game)=>void; world: World; open: () => void; pick: (p: Player) => void }) {
-  const [tab, setTab] = useState('overview')
+  const [tab, setTab] = useState('overview'), [reviewKey, setReviewKey] = useState<string>()
+  const seasons = useSeasons(world, game?.id)
   const [recordedHistory,setRecordedHistory]=useState<HistoryFinish[]>([])
   useEffect(()=>{let live=true;if(game)allSnapshots(game.id).then(snaps=>{if(live)setRecordedHistory(snaps.flatMap(s=>s.history??[]))});return()=>{live=false}},[game?.id,world])
   async function changeFinish(key:string,position:number|null){if(!game)return;await setHistoryPosition(game.id,key,position);const updated=(await listGames()).find(g=>g.id===game.id);if(updated)onGameChange(updated)}
@@ -541,8 +581,8 @@ function MyClub({ world, open, pick, game, onGameChange }: { game: Game | null; 
   const rising = t.players.filter(p => p.pot - p.ovr >= 5).sort((a, b) => b.pot - a.pot).slice(0, 8)
   return <>
     <ClubHeader t={t} world={world} />
-    <div className="seg club-tabs">{['overview','youth','planning'].map(k => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{{overview:'Overview',youth:`Youth (${world.youth.length})`,planning:'Squad planning & depth'}[k]}</button>)}</div>
-    {tab === 'youth' ? <Youth world={world} pick={pick} /> : tab === 'planning' ? <Planner world={world} pick={pick} /> : <>
+    <div className="seg club-tabs">{['overview','review','history','youth','planning'].map(k => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{({overview:todayLabel(world),review:'Season review',history:'History',youth:`Youth (${world.youth.length})`,planning:'Squad planning & depth'} as Record<string,string>)[k]}</button>)}</div>
+    {tab === 'review' ? <ClubSeasonReview teamId={t.id} world={world} seasons={seasons} initial={reviewKey} pick={pick} /> : tab === 'history' ? <ClubHistory teamId={t.id} world={world} seasons={seasons} open={k => { setReviewKey(k); setTab('review') }} /> : tab === 'youth' ? <Youth world={world} pick={pick} /> : tab === 'planning' ? <Planner world={world} pick={pick} /> : <>
     <div className="split">
       <div className="kpi"><b>{fmtMoney(wageBill)}</b><span>Weekly wage bill across {contracted.length} contracts</span></div>
       <div className="kpi"><b>{c.manager}</b><span>Manager · season {c.season} ({seasonLabel(c.season)}){c.wage ? <> · {fmtMoney(c.wage)}/wk</> : null}</span></div>
@@ -706,6 +746,7 @@ function PlayerModal({ p, world, close, openClub, gameId, refresh }: { gameId: s
     </div>
 
     {p.recentRatings && <RecentRatings r={p.recentRatings} />}
+    {p.seasonStats && <SeasonStats p={p} world={world} />}
     <div className="face">{Object.entries(face).map(([k, v]) => <div key={k}><b>{v}</b><span>{k}</span></div>)}</div>
     <div className="arch">
       <div className="arch-main"><span className="arch-kicker">Archetype · {GROUP_LABEL[p.archetype.group]}</span><b>{p.archetype.roleLabel ?? p.archetype.label}</b>
@@ -719,6 +760,34 @@ function PlayerModal({ p, world, close, openClub, gameId, refresh }: { gameId: s
     <Timeline id={p.id} gameId={gameId} refresh={refresh} />
     {!p.known && <p className="sub" style={{ marginTop: 16 }}>This player's name ID isn't in the bundled name pool. Player ID {p.id}. Click the pencil to set a name; it's remembered in this browser{world.career.club ? '' : ''}.</p>}
   </div></div>
+}
+
+// FC 27: this season's numbers per competition, as the game (and the Live Editor) shows them.
+/** A World Cup / Euro row counts for this season only if it's the edition played the summer it ends (see creditTournaments). */
+function inThisSeason(world: World, comp: number) {
+  const c = world.competitions.get(comp); if (c?.kind !== 'international') return true
+  const ed = editionOf(c.name, world.career.asOf.getTime()), start = parseInt(seasonKeyOf(world))
+  return ed != null && ed === start + 1
+}
+function seasonTotals(p: Player, world: World, kinds: string[] = ['league', 'cup', 'continental']) {
+  const rows = (p.seasonStats ?? []).filter(s => kinds.includes(world.competitions.get(s.comp)?.kind ?? 'cup') && inThisSeason(world, s.comp))
+  const apps = rows.reduce((a, s) => a + s.apps, 0), rated = rows.reduce((a, s) => a + s.rated, 0), rsum = rows.reduce((a, s) => a + s.rsum, 0)
+  // Same rule as the game: total rating points over rated matches, truncated to one decimal.
+  return { apps, goals: rows.reduce((a, s) => a + s.goals, 0), assists: rows.reduce((a, s) => a + s.assists, 0), cs: rows.reduce((a, s) => a + s.cs, 0), yellows: rows.reduce((a, s) => a + s.yellows, 0), reds: rows.reduce((a, s) => a + s.reds, 0), avg: rated ? Math.floor(rsum / rated) / 10 : null }
+}
+function SeasonStats({ p, world }: { p: Player; world: World }) {
+  const order = { league: 0, continental: 1, cup: 2, international: 3 } as const
+  const rows = [...(p.seasonStats ?? [])].sort((a, b) => (order[world.competitions.get(a.comp)?.kind ?? 'cup'] - order[world.competitions.get(b.comp)?.kind ?? 'cup']) || b.apps - a.apps)
+  const club = seasonTotals(p, world), all = seasonTotals(p, world, ['league', 'cup', 'continental', 'international'])
+  const tone = (x: number | null) => x == null ? '' : x >= 8 ? 'hi' : x >= 7 ? 'ok' : x >= 6 ? 'mid' : 'lo'
+  return <div className="season-stats">
+    <span className="arch-kicker">This season · {seasonKeyOf(world)}</span>
+    <table className="tbl ss"><thead><tr><th>Competition</th><th className="num">Apps</th><th className="num">Goals</th><th className="num">Assists</th><th className="num">CS</th><th className="num" title="Yellow / red cards">Cards</th><th className="num">Avg</th></tr></thead>
+      <tbody>{rows.map(s => { const c = world.competitions.get(s.comp), team = world.teamById.get(s.team)
+        const earlier = !inThisSeason(world, s.comp)
+        return <tr key={s.comp + ':' + s.team} className={earlier ? 'earlier' : ''} title={earlier ? 'Played before this season; kept in the save until the next edition' : undefined}><td>{c?.name ?? `Competition ${s.comp}`}{c?.kind === 'international' && editionOf(c.name, world.career.asOf.getTime()) ? ` ${editionOf(c.name, world.career.asOf.getTime())}` : ''}{team && team.id !== p.teamId ? <small className="sub-nation">{team.name}{earlier ? ' · earlier tournament, not in totals' : ''}</small> : null}</td><td className="num">{s.apps}</td><td className="num"><b>{s.goals}</b></td><td className="num">{s.assists}</td><td className="num">{s.cs}</td><td className="num dim">{s.yellows}{s.reds ? ` / ${s.reds}` : ''}</td><td className="num"><span className={'rr ' + tone(s.avg)}>{s.avg != null ? s.avg.toFixed(2) : '–'}</span></td></tr> })}</tbody>
+      {rows.length > 1 && <tfoot>{([['Club total', club], ...(all.apps !== club.apps ? [['All competitions (club + country)', all]] : [])] as [string, typeof club][]).map(([l, x]) => <tr key={l}><td>{l}</td><td className="num">{x.apps}</td><td className="num"><b>{x.goals}</b></td><td className="num">{x.assists}</td><td className="num">{x.cs}</td><td className="num dim">{x.yellows}{x.reds ? ` / ${x.reds}` : ''}</td><td className="num"><span className={'rr ' + tone(x.avg)}>{x.avg != null ? x.avg.toFixed(2) : '–'}</span></td></tr>)}</tfoot>}
+    </table></div>
 }
 
 function RecentRatings({ r }: { r: number[] }) {

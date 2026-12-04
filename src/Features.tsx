@@ -1,7 +1,7 @@
 import { Table } from './Table'
 import { useEffect, useMemo, useState } from 'react'
 import {  type Player, type World } from './model'
-import { snapshotTitle, allSnapshots, snapPlayer, storedFileIds, dropSavedFiles, exportGame, getSavedFile, importGame, listGames, listSnapshots, saveGame, saveSnapshot, getSnapshot, fromWorld, type Game, type Snapshot, type SnapMeta } from './snapshots'
+import { keepOnePerSeason, keyOf, snapshotTitle, allSnapshots, snapPlayer, storedFileIds, dropSavedFiles, exportGame, getSavedFile, importGame, listGames, listSnapshots, saveGame, saveSnapshot, getSnapshot, fromWorld, type Game, type Snapshot, type SnapMeta } from './snapshots'
 import { buildInWorker } from './loader'
 import { loadOverrides } from './names'
 import { assignXI, FORMATIONS, rankedOptions } from './planning'
@@ -12,7 +12,13 @@ export function Games({ active, onSelect, onLoad, refresh }: { active: Game | nu
   const [games, setGames] = useState<Game[]>([]), [name, setName] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
   const [snaps, setSnaps] = useState<SnapMeta[]>([])
   useEffect(() => { listGames().then(setGames).catch(e => setErr(String(e))) }, [active, refresh])
-  useEffect(() => { let live = true; setSnaps([]); if (active) listSnapshots(active.id).then(s => { if (live) setSnaps(s) }).catch(e => setErr(String(e))); return () => { live = false } }, [active, refresh])
+  // Games now keep one save per season; the first time a game is opened here, older saves of the same season are merged away.
+  const [merged, setMerged] = useState<string[]>([])
+  useEffect(() => { let live = true; setSnaps([]); if (active) (async () => {
+    const flag = `fc-seasons-tidied:${active.id}`; let done = false; try { done = localStorage.getItem(flag) === '1' } catch {}
+    if (!done) { const r = await keepOnePerSeason(active.id); try { localStorage.setItem(flag, '1') } catch {}; if (live && r.length) setMerged(r) }
+    const list = await listSnapshots(active.id); if (live) setSnaps(list.slice().sort((a, b) => keyOf(a).localeCompare(keyOf(b)) || a.asOf - b.asOf))
+  })().catch(e => setErr(String(e))); return () => { live = false } }, [active, refresh])
   async function run(fn: () => Promise<void>) { setErr(''); setBusy(true); try { await fn() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
   // Storage: each save keeps its original 15 MB file so it can be reopened; older ones can be trimmed.
   const [files, setFiles] = useState<Set<string>>(new Set()), [usage, setUsage] = useState<{ usage?: number; quota?: number }>({}), [storeTick, setStoreTick] = useState(0)
@@ -28,6 +34,7 @@ export function Games({ active, onSelect, onLoad, refresh }: { active: Game | nu
       const w = await job
       await saveSnapshot({ ...fromWorld(w, old.fileName, old.gameId), id: old.id, order: old.order, label: old.label, savedAt: old.savedAt })
     }
+    if (active) await keepOnePerSeason(active.id)
     setReread(''); setStoreTick(x => x + 1)
     if (active) setSnaps(await listSnapshots(active.id))
   }
@@ -44,11 +51,12 @@ export function Games({ active, onSelect, onLoad, refresh }: { active: Game | nu
     </div>
     {active && <div className="bar"><input aria-label="Rename active game" value={rename} onChange={e => setRename(e.target.value)} /><button className="btn" disabled={busy || !rename.trim()} onClick={() => run(async () => { const renamed = { ...active, name: rename.trim() }; await saveGame(renamed); onSelect(renamed); setGames(await listGames()) })}>Save game name</button><span className="dim">{snaps.length} snapshots · {active.shortlist.length} targets</span></div>}
     {busy && <p role="status">Working…</p>}{err && <p className="err" role="alert">{err}</p>}
-    {active && <><h2>Saved files in {active.name}</h2>{!snaps.length ? <p className="sub">No saves yet. Use Import save to add a CmMgr file from %LOCALAPPDATA%\EA SPORTS FC 26\settings.</p> : <Table className="tbl"><thead><tr><th>Snapshot</th><th>Career season</th><th>Club</th><th>Open</th></tr></thead><tbody>{snaps.map(s => <tr key={s.id}><td>{snapshotTitle(s)}<small className="date-source">{s.fileName}{files.size && !files.has(s.id) ? ' · file removed' : ''}</small></td><td>Season {s.season}</td><td>{s.club}</td><td><button className="btn" disabled={busy || (files.size > 0 && !files.has(s.id))} title={files.size > 0 && !files.has(s.id) ? 'The original file was removed to save space; import it again to reopen this save.' : undefined} onClick={() => run(async () => { const f = await getSavedFile(s.id); if (!f) throw new Error('This older snapshot has no saved file attached. Re-open the original FC save to enable full browsing. Its comparison data is still available.'); await onLoad(new File([f.data], f.name), s.id, active) })}>Load save</button></td></tr>)}</tbody></Table>}</>}
+    {merged.length > 0 && <p className="notice">Saves are now kept one per season, so earlier saves within the same season were merged into the latest: {merged.join(', ')}. <button className="text-btn" onClick={() => setMerged([])}>Dismiss</button></p>}
+    {active && <><h2>Seasons in {active.name}</h2><p className="sub" style={{ marginTop: -4 }}>Import a save near the end of each season (after the last league match, before the new season starts in July) to keep that season's stats, tables and awards. A newer save of the same season replaces the older one.</p>{!snaps.length ? <p className="sub">No saves yet. Use Import save to add a CmMgr file from %LOCALAPPDATA%\EA SPORTS FC 26\settings.</p> : <Table className="tbl"><thead><tr><th>Season</th><th>As of</th><th>Club</th><th>Open</th></tr></thead><tbody>{snaps.map(s => <tr key={s.id}><td>{snapshotTitle(s)}<small className="date-source">{s.fileName}{files.size && !files.has(s.id) ? ' · file removed' : ''}</small></td><td>{new Date(s.asOf).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}{s.rec?.stats.length ? '' : <small className="date-source">no season stats</small>}</td><td>{s.club}</td><td><button className="btn" disabled={busy || (files.size > 0 && !files.has(s.id))} title={files.size > 0 && !files.has(s.id) ? 'The original file was removed to save space; import it again to reopen this save.' : undefined} onClick={() => run(async () => { const f = await getSavedFile(s.id); if (!f) throw new Error('This older snapshot has no saved file attached. Re-open the original FC save to enable full browsing. Its comparison data is still available.'); await onLoad(new File([f.data], f.name), s.id, active) })}>Load save</button></td></tr>)}</tbody></Table>}</>}
     {active && <div className="storage-box"><div><b>{mb(usage.usage)}</b> used by the Companion in this browser{usage.quota ? <span className="dim"> · {mb(usage.quota)} available to it</span> : null}<br /><span className="dim">{withFile.length} of {snaps.length} saves in this game keep their original file (about 15 MB each) so they can be reopened. Comparisons, trends and transfer history only need the snapshot data.</span></div>
       <div className="storage-actions"><button className="btn" disabled={busy || !withFile.length} title="Decode every stored save again with this version of the app" onClick={() => run(rereadAll)}>{reread || 'Re-read saved files'}</button>
       {trimmable.length > 0 && <button className="btn" disabled={busy} onClick={() => { if (window.confirm(`Remove the stored FC files of the ${trimmable.length} oldest save${trimmable.length === 1 ? '' : 's'}? Their snapshot data stays for comparisons and trends, but you won't be able to reopen them in full without importing the file again.`)) run(async () => { await dropSavedFiles(trimmable.map(s => s.id)); setStoreTick(x => x + 1) }) }}>Free up ~{trimmable.length * 15} MB — keep files for the latest {keep} saves</button>}</div></div>}
-    <p className="note">Exports include original FC save files, snapshot history and shortlist. Import creates a separate game, preserving existing games. Save numbers follow the order you added them. Original save files are kept, so you can reopen any of them later.</p>
+    <p className="note">Exports include original FC save files, snapshot history and shortlist. Import creates a separate game, preserving existing games. Each season keeps its latest save. Original save files are kept, so you can reopen any of them later.</p>
   </section>
 }
 

@@ -1,4 +1,5 @@
 import { rateTeam, type TeamRating } from './teamrating'
+import type { CompStat, Competition, Standing } from './fc27stats'
 import type { Row } from './parser'
 import { rawScores, groupStats, finalize, type ArchetypeResult } from './archetypes'
 import { decodeRoles, type PlayerRole } from './roles'
@@ -57,6 +58,8 @@ export interface Player {
   isFreeAgent: boolean; isSpecial: boolean; isYouth: boolean   // free-agent pool; icons / 5v5 / Look Book placeholders; academy squads
   /** FC 27: growth profile 1–6 (0 = unknown), release clause (0 = none), last ten match ratings (your squad only). */
   growthProfile: number; releaseClause: number; recentRatings: number[] | null
+  /** FC 27: this season, one entry per competition (null when the save has none for this player). */
+  seasonStats: CompStat[] | null
   id: number; name: string; fullName: string; shortName: string; known: boolean; gender: number
   ovr: number; pot: number; age: number; birth: string; nationality: number; nation: string
   pos: string; positions: string[]; foot: string; skill: number; weak: number; height: number; weight: number
@@ -89,7 +92,7 @@ export interface Career {
 }
 export interface YouthPlayer { id: number; name: string; player?: Player; months: number | null; variance: number | null; swing: number | null; tier: number | null; raw: Row }
 export interface TransferEvent { playerId: number; fromId: number; toId: number; date: number; kind: 'transfer' | 'intlRetirement' }
-export interface World { version: 26 | 27; title: string; events: TransferEvent[]; youth: YouthPlayer[]; scouts: Row[]; players: Player[]; teams: Team[]; leagues: League[]; career: Career; playerById: Map<number, Player>; teamById: Map<number, Team> }
+export interface World { version: 26 | 27; title: string; competitions: Map<number, Competition>; finals: { comp: number; winner: number; runnerUp: number; score: string }[]; managers: Map<number, string>; events: TransferEvent[]; youth: YouthPlayer[]; scouts: Row[]; players: Player[]; teams: Team[]; leagues: League[]; career: Career; playerById: Map<number, Player>; teamById: Map<number, Team> }
 
 const ATTR_KEYS = ['acceleration','sprintspeed','positioning','finishing','shotpower','longshots','volleys','penalties','vision','crossing','freekickaccuracy','shortpassing','longpassing','curve','dribbling','agility','balance','reactions','ballcontrol','composure','interceptions','headingaccuracy','defensiveawareness','standingtackle','slidingtackle','jumping','stamina','strength','aggression','gkdiving','gkhandling','gkkicking','gkpositioning','gkreflexes']
 export const ATTR_GROUPS: [string, string[]][] = [
@@ -146,7 +149,10 @@ const wavg = (r: Row, w: [string, number][]) => Math.round(w.reduce((s, [k, x]) 
 /** Extra inputs for newer games. FC 27: names by real player id, recent match ratings from the save's form section. */
 export interface BuildOptions { version?: 26 | 27; names27?: Record<string, string>; recentRatings?: Map<number, number[]>; title?: string
   /** The in-game date as yyyymmdd when the save states it directly (FC 27). */
-  today?: number }
+  today?: number
+  /** FC 27: this season's stats per player and competition, competition names, and current league tables. */
+  seasonStats?: Map<number, CompStat[]>; competitions?: Map<number, Competition>; standings?: Map<number, Standing>
+  finals?: { comp: number; winner: number; runnerUp: number; score: string }[] }
 export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Record<string, string>, vm: ValueModel, overrides: Record<string, string> = {}, opts: BuildOptions = {}): World {
   const fc27 = opts.version === 27
   const dc = new Map<number, string>(); for (const r of t.dcplayernames ?? []) dc.set(r.nameid as number, r.name as string)
@@ -202,11 +208,16 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
   if (fc27) {
     // FC 27's stored table position and matches-played don't track the results; derive them from W/D/L, points and goals.
     const byLeague = new Map<number, Team[]>()
+    if (opts.standings?.size) for (const tm of teams) { const s = opts.standings.get(tm.id); if (s) { tm.w = s.w; tm.d = s.d; tm.l = s.l; tm.gf = s.gf; tm.ga = s.ga; tm.points = s.points } }
     for (const tm of teams) { tm.played = tm.w + tm.d + tm.l; if (tm.leagueId >= 0) (byLeague.get(tm.leagueId) ?? byLeague.set(tm.leagueId, []).get(tm.leagueId)!).push(tm) }
-    for (const lt of byLeague.values()) if (lt.some(x => x.played)) lt.sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf || a.id - b.id).forEach((x, i) => { x.tablePos = i + 1 })
+    for (const lt of byLeague.values()) {
+      if (lt.some(x => x.played)) lt.sort((a, b) => b.points - a.points || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf || a.id - b.id).forEach((x, i) => { x.tablePos = i + 1 })
+      else lt.forEach(x => { x.tablePos = 0 }) // pre-season: no table yet (the stored positions are stale)
+    }
   }
   const players: Player[] = []
   const playerById = new Map<number, Player>()
+  const nd27 = (id: number): string | undefined => id ? opts.names27?.['n' + id] : undefined
   for (const r of t.players ?? []) {
     const id = r.playerid as number
     const F = r.firstnameid as number, L = r.lastnameid as number, C = r.commonnameid as number
@@ -219,6 +230,13 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
     const byId27 = fc27 ? (opts.names27?.[String(id)] ?? names.byId[id]) : undefined
     if (overrides[String(id)]) { name = shortName = overrides[String(id)]; first = ''; last = ''; common = name }
     else if (byId27) { name = shortName = byId27; common = byId27 }
+    else if (fc27 && (nd27(C) || nd27(L) || nd27(F))) {
+      // Generated players: names from FC 27's name dictionary, rebuilt by lining up real players' name IDs
+      // with their names (see names-fc27.json "n<id>" keys). A part that isn't in it shows as "?".
+      const f = nd27(F), l = nd27(L), cn = C ? nd27(C) : undefined
+      if (cn) { name = shortName = common = cn }
+      else { first = f ?? ''; last = l ?? ''; name = f && l ? `${f} ${l}` : l ?? `${f} ?`; shortName = f && l ? `${f[0]}. ${l}` : name; if (!f || !l) known = false }
+    }
     else if (common) { name = common; shortName = common }
     else if (last) { name = (first ? first.split(' ')[0] + ' ' : '') + last; shortName = (first ? first[0] + '. ' : '') + last }
     else if (names.byId[id]) { name = shortName = names.byId[id] }
@@ -255,7 +273,7 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
       joined: lilianToDate(r.playerjointeamdate as number), joinedLabel: fmtDate(lilianToDate(r.playerjointeamdate as number)), tenure: tenureOf(lilianToDate(r.playerjointeamdate as number), asOf),
       contractUntil: r.contractvaliduntil as number, value: estimateValue(vm, ovr, age, pot, isGK ? 'GK' : posGroup(pos)),
       wage: ct ? (ct.wage as number) : fc27 && (r.wage as number) > 0 ? (r.wage as number) : null,
-      growthProfile: fc27 ? (r.growthprofile as number) || 0 : 0, releaseClause: fc27 ? (r.releaseclause as number) || 0 : 0, recentRatings: opts.recentRatings?.get(id) ?? null,
+      growthProfile: fc27 ? (r.growthprofile as number) || 0 : 0, releaseClause: fc27 ? (r.releaseclause as number) || 0 : 0, recentRatings: opts.recentRatings?.get(id) ?? null, seasonStats: opts.seasonStats?.get(id) ?? null,
       onLoanFrom: lo ? (teamById.get(lo.teamidloanedfrom as number)?.name ?? 'Unknown club') : null, loanEnd: lo ? fmtDate(lilianToDate(lo.loandateend as number)) : null,
       isFreeAgent: false, isSpecial: false, isYouth: false, face, gk, attrs, roles: decodeRoles([1, 2, 3, 4, 5].map(i => r[`role${i}`] as number)), archetype: null as unknown as ArchetypeResult, rank: 0, rankPos: 0, rankLeague: 0, classification: null as unknown as Classification, leagueApps: lk ? (lk.leagueappearances as number) : 0, leagueGoals: lk ? (lk.leaguegoals as number) : 0, form: lk ? (lk.form as number) : 0,
     }
@@ -379,5 +397,6 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
     playerId: r.player1id as number, fromId: r.team1id as number, toId: (r.eventid === 5 ? r.team2id : -1) as number,
     date: r.eventdate as number, kind: (r.eventid === 5 ? 'transfer' : 'intlRetirement') as 'transfer' | 'intlRetirement',
   })).sort((a, b) => b.date - a.date)
-  return { version: fc27 ? 27 : 26, title: opts.title ?? "", events, players, teams, leagues, career, playerById, teamById, youth, scouts: t.career_scouts ?? [] }
+  const managers = new Map<number, string>(); for (const r of (t.manager ?? []).slice().sort((a, b) => Number(b.managerid === 9999) - Number(a.managerid === 9999))) { const n = String(r.commonname || `${r.firstname ?? ''} ${r.surname ?? ''}`).trim(); if (n && !managers.has(r.teamid as number)) managers.set(r.teamid as number, n) }
+  return { version: fc27 ? 27 : 26, title: opts.title ?? "", competitions: opts.competitions ?? new Map(), finals: opts.finals ?? [], managers, events, players, teams, leagues, career, playerById, teamById, youth, scouts: t.career_scouts ?? [] }
 }
