@@ -897,3 +897,8 @@ button.fame-name:hover { text-decoration: underline; }
 .gold-how summary { cursor: pointer; color: #d4af37; font-weight: 700; }
 .gold-how ul { margin: 6px 0 0 18px; padding: 0; } .gold-how li { margin: 4px 0; } .gold-how b { color: var(--ink); }
 .gold-how .strength { display: flex; flex-wrap: wrap; gap: 6px 14px; } .gold-how .strength b { color: #d4af37; }
+.q-tag { margin-left: auto; margin-right: 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; padding: 2px 7px; border: 1px solid var(--z); color: var(--ink); background: color-mix(in srgb, var(--z) 18%, transparent); white-space: nowrap; }
+.q-tag.pending { border-style: dashed; opacity: .75; }
+@media (max-width: 640px) { .q-tag { display: none; } }
+.review-mgr { margin: 8px 0 0; font-size: 14px; }
+.club-mgr { margin-top: 2px; }

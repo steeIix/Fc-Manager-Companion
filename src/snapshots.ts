@@ -171,6 +171,13 @@ export async function keepOnePerSeason(gameId: string): Promise<string[]> {
   for (const [k, list] of groups) {
     if (list.length < 2) continue
     const keep = list.slice().sort((a, b) => Number(hasStats(b)) - Number(hasStats(a)) || b.asOf - a.asOf || b.savedAt - a.savedAt)[0]
+    // Keep track of managers the replaced saves had, so a mid-season change still shows in the season review.
+    if (keep.rec) {
+      const current = new Map(keep.rec.managers.map(m => [m[0], m[1]])), past = new Map((keep.rec.pastManagers ?? []).map(m => [m[0] + ':' + m[1], m]))
+      for (const s of list.slice().sort((a, b) => a.asOf - b.asOf)) if (s !== keep && s.asOf < keep.asOf) for (const m of [...(s.rec?.managers ?? []), ...(s.rec?.pastManagers ?? [])])
+        if (current.get(m[0]) !== m[1] && !past.has(m[0] + ':' + m[1])) past.set(m[0] + ':' + m[1], m)
+      if (past.size) await saveSnapshot({ ...keep, rec: { ...keep.rec, pastManagers: [...past.values()] } })
+    }
     for (const s of list) if (s !== keep) { await deleteSnapshot(s.id); removed.push(`${k} (${new Date(s.asOf).toISOString().slice(0, 10)})`) }
   }
   return removed

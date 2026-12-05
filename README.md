@@ -355,3 +355,23 @@ League titles, the Champions League and World Cup/Euro wins now count in full on
 - **Times impact:** the best of his average rating (7.6+ = full, 6.9 = none), his share of the team's goals and assists (35% = full) or, for keepers, the rate of clean sheets (40% of games = full).
 
 For example, in the 2026/27 Man Utd save Declan Rice (3 goals, 13 assists, 7.09) gets ×0.39 of Arsenal's title (+10 instead of +30) and drops from 3rd to 12th. Saka gets ×0.79, Gyökeres ×1. Golden Boot and assist bonuses are unchanged.
+
+## Qualification tags (v42)
+
+League tables tag each club with what its position earns: Champions League, Champions League qualifying, Europa League, Conference League, Promoted, Promotion play-offs, Relegation play-off or Relegated. A second-tier champion is tagged "Promoted". While the season is unfinished the tags are dashed and mean "as it stands".
+
+## Calendar-year leagues (v43)
+
+Norway, Sweden, the MLS, Argentina, Brazil, Ireland, Korea, China, Japan, Finland and Iceland play a calendar year rather than August to May.
+- **League list:** they sit in their own "Calendar-year leagues" group, labelled with the year of the table shown ("Sweden Allsvenskan · 2027").
+- **Which year:** FC 27 keeps last year's complete table until the new season overtakes it. The live table is read from the competition structure (`readLeagueLive` in `src/fc27comps.ts`), so the app knows which year it's showing and how far the new season has got.
+- **Awards:** they count towards Club and Coach of the Year only once their season is complete. A save where no August–May league has started (a summer save) awards neither yet.
+- **Elsewhere:** the Hall of fame lists them last, and club reviews and history show their year.
+- **Qualification tags:** a champion of a league outside the top seven gets "Champions League qualifying".
+- **Deeper simulation:** best kept to August–May leagues. Calendar-year leagues' player stats straddle two of the app's seasons.
+
+## Managers (v44)
+
+- **Club header:** every club page shows the manager and the day he took over (`manager.managerjointeamdate`).
+- **Season review:** shows the season's manager. If he took over after 1 July, it says so ("took over 2 Dec 2031") and names who he replaced. The replaced manager comes from an earlier save of the same season (kept as `pastManagers` when a newer save replaces it) or, failing that, the stored season before.
+- **History tab:** a Manager column, with "Old → New" for a mid-season change.

@@ -85,7 +85,7 @@ export function stageLabel(long: string): string {
 }
 
 /** Standings rows by group id, for the groups asked for. */
-function readGroupRows(u: Unpacked, groups: Set<number>, validTeam: (id: number) => boolean): Map<number, GRow[]> {
+export function readGroupRows(u: Unpacked, groups: Set<number>, validTeam: (id: number) => boolean): Map<number, GRow[]> {
   const m = locate(u), out = new Map<number, GRow[]>(); if (!m) return out
   const { d, dv, s } = m
   const ok = (p: number) => {
@@ -156,3 +156,20 @@ export type PackedCup = ReturnType<typeof packCups>[number]
 export const unpackCups = (p: PackedCup[] = []): Cup[] => p.map(c => ({ comp: c.comp, stages: c.stages.map(s => ({ name: s.name, kind: s.kind, groups: s.groups.map(g => {
   const rows: GRow[] = []; for (let i = 0; i + 11 < g.rows.length; i += 12) { const [team, hw, hd, hl, hgf, hga, aw, ad, al, agf, aga, pts] = g.rows.slice(i, i + 12); rows.push({ team, hw, hd, hl, hgf, hga, aw, ad, al, agf, aga, pts }) }
   return { name: g.name, rows } }) })) }))
+
+/**
+ * Games played so far in each league's live table (its League_Stage group). For calendar-year leagues the
+ * standings reader shows last year's complete table; this tells whether the current year has started.
+ */
+export function readLeagueLive(u: Unpacked, objs: CompObj[], validTeam: (id: number) => boolean, leagueOf: Map<number, number>): Map<number, number> {
+  const stageIds = new Set(objs.filter(o => o.level === 4 && /League_Stage|Regular_Season/.test(o.long)).map(o => o.id))
+  const groups = new Set(objs.filter(o => o.level === 5 && stageIds.has(o.parent)).map(o => o.id))
+  const out = new Map<number, number>()
+  for (const rows of readGroupRows(u, groups, validTeam).values()) {
+    const counts = new Map<number, number>(); for (const r of rows) { const l = leagueOf.get(r.team); if (l != null) counts.set(l, (counts.get(l) ?? 0) + 1) }
+    const [lg] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? []; if (lg == null) continue
+    // Calendar-year leagues hold two tables (last year's complete one and this year's): the live one has fewer games.
+    const p = Math.max(0, ...rows.map(played)); out.set(lg, Math.min(out.get(lg) ?? Infinity, p))
+  }
+  return out
+}

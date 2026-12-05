@@ -8,8 +8,11 @@ export interface Final { comp: number; winner: number; runnerUp: number; score: 
 /** What a season keeps. stats is flat, 11 numbers per row: player, team, comp, apps, goals, assists, cs, yellows, reds, rating sum ×10, rated matches. */
 export interface SeasonRec {
   key: string; asOf: number; comps: Competition[]; stats: number[]
-  tables: { league: number; name: string; rows: number[] }[]   // rows: team, w, d, l, gf, ga, pts (7 per club, in table order)
-  finals: Final[]; managers: [number, string][]
+  tables: { league: number; name: string; rows: number[]; live?: number }[]   // rows: team, w, d, l, gf, ga, pts (7 per club, in table order)
+  /** Club → manager at the save's date, with the day he took over (ms) when the save has it. */
+  finals: Final[]; managers: [number, string, number?][]
+  /** Managers seen earlier in the season in saves that this one replaced (mid-season changes). */
+  pastManagers?: [number, string, number?][]
   /** Cups and European competitions: stages, tables and ties (FC 27 saves from v39 on). */
   cups?: PackedCup[]
 }
@@ -30,10 +33,10 @@ export function recFromWorld(w: World): SeasonRec {
   const stats: number[] = []
   for (const p of w.players) for (const s of p.seasonStats ?? []) stats.push(p.id, s.team, s.comp, s.apps, s.goals, s.assists, s.cs, s.yellows, s.reds, s.rsum, s.rated)
   const tables = w.leagues.filter(l => !l.intl && l.teams.some(t => t.played > 0)).map(l => ({
-    league: l.id, name: l.name,
+    league: l.id, name: l.name, live: w.leagueLive?.get(l.id),
     rows: l.teams.slice().sort((a, b) => (a.tablePos || 99) - (b.tablePos || 99)).flatMap(t => [t.id, t.w, t.d, t.l, t.gf, t.ga, t.points]),
   }))
-  return { key: seasonKeyOf(w), asOf: w.career.asOf.getTime(), comps: [...w.competitions.values()], stats, tables, finals: w.finals ?? [], managers: [...(w.managers ?? new Map()).entries()], cups: packCups(w.cups ?? []) }
+  return { key: seasonKeyOf(w), asOf: w.career.asOf.getTime(), comps: [...w.competitions.values()], stats, tables, finals: w.finals ?? [], managers: [...(w.managers ?? new Map()).entries()].map(([t, n]) => [t, n, w.managerSince?.get(t)] as [number, string, number?]), cups: packCups(w.cups ?? []) }
 }
 
 export function rowsOf(rec: SeasonRec): SRow[] {
@@ -93,6 +96,19 @@ export const BALLON = { ucl: 35, title: 25, boot: 45, playmaker: 40, runnerUp: 0
 export const KIARIKA = { ucl: 35, league: 30, top1: 45, top2: 28, ast1: 40, ast2: 25 }
 
 export const WOMEN = /WSL|Women|Femenin|Frauen|Fémin|NWSL/i
+/** Leagues that play a calendar year (spring to autumn) rather than August to May. */
+export const CALENDAR = /Norway|Sweden|USA|MLS|Argentina|Brazil|Ireland|Korea|China|Japan|Finland|Iceland/
+export const isCalendarLeague = (name: string) => CALENDAR.test(name)
+/**
+ * The year a calendar-year league's table belongs to. FC 27 keeps last year's complete table until the new one
+ * overtakes it, so a table with more games than the live one is last year's.
+ */
+export function calendarYear(name: string, asOf: number, played: number, live?: number): number | null {
+  if (!isCalendarLeague(name)) return null
+  const d = new Date(asOf), y = d.getUTCFullYear()
+  if (live != null) return played > live ? y - 1 : y
+  return d.getUTCMonth() <= 9 && played > 0 ? y - 1 : y
+}
 /** League strength and reputation, 1 = Premier League. Used for the Ballon d'Or and Club/Coach of the Year. */
 export const LEAGUE_STRENGTH: [RegExp, number, string][] = [
   [/England Premier League/, 1, 'Premier League'],
@@ -211,11 +227,13 @@ export function computeAwards(rec: SeasonRec, people: Map<number, Person>): Seas
   const muller = [...tot].map(([pid, t]) => ({ pid, team: t.team, score: t.goals * 1000 - t.apps, value: `${t.goals}` })).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 10)
 
   // Club of the Year and Coach of the Year (Johan Cruyff Trophy)
-  const managers = new Map(rec.managers)
+  const managers = new Map(rec.managers.map(m => [m[0], m[1]] as [number, string]))
   const teamScores: TeamRanked[] = []
   const teamsInTables = rec.tables.flatMap(t => tableOf(rec, t.league).map(r => ({ league: t.league, name: t.name, size: t.rows.length / 7, ...r })))
   for (const r of teamsInTables) {
     if (WOMEN.test(r.name)) continue
+    // A calendar-year league counts once its season is complete (its title then goes to the season it ended in).
+    if (isCalendarLeague(r.name) && r.p !== (r.size - 1) * 2) continue
     if (r.p === 0) continue
     const detail: string[] = []; let s = 0
     const done = r.p === (r.size - 1) * 2, wt = leagueWeight(r.name)
@@ -225,6 +243,8 @@ export function computeAwards(rec: SeasonRec, people: Map<number, Person>): Seas
     for (const c of cupWins.get(r.team) ?? []) { const v = c === 'UEFA Champions League' ? 40 : /Europa League/.test(c) ? 20 : /Conference/.test(c) ? 12 : /Super Cup|Supercup|Shield|Supercoppa|Trophée/.test(c) ? 4 : 12 * wt; s += v; detail.push(`${c} winners`) }
     teamScores.push({ team: r.team, score: s, value: `${(3 * r.w + r.d)} pts · ${r.pos}${['th', 'st', 'nd', 'rd'][r.pos % 10 > 3 || [11, 12, 13].includes(r.pos % 100) ? 0 : r.pos % 10]}`, detail, manager: managers.get(r.team) })
   }
+  // No August–May league has kicked off (a summer save): nothing to award yet.
+  if (!teamsInTables.some(r => r.p > 0 && !isCalendarLeague(r.name) && !WOMEN.test(r.name))) teamScores.length = 0
   const club = teamScores.slice().sort((a, b) => b.score - a.score).slice(0, 10)
   // Coach of the Year: the same achievements, plus how dominant the side was (goal difference per game).
   const cruyff = teamScores.filter(t => t.manager).map(t => { const r = teamsInTables.find(x => x.team === t.team)!; return { ...t, score: t.score + (r.gf - r.ga) / Math.max(1, r.p) * 6 * leagueWeight(r.name) } }).sort((a, b) => b.score - a.score).slice(0, 10)

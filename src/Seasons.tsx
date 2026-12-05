@@ -1,8 +1,8 @@
 // Seasons & awards: league tables, award races, the Ballon d'Or and the hall of fame, per stored season.
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { posGroup, type Player, type World } from './model'
+import { posGroup, fmtDate, type Player, type World } from './model'
 import { allSnapshots, keyOf } from './snapshots'
-import { avgOf, computeAwards, creditTournaments, BALLON, LEAGUE_STRENGTH, recFromWorld, rowsOf, seasonKeyOf, shownAvg, tableOf, zoneOf, ZONE_LABEL, type Person, type Ranked, type SeasonAwards, type SeasonRec, type TeamRanked, type Zone, type CupAwards } from './season'
+import { avgOf, computeAwards, creditTournaments, BALLON, LEAGUE_STRENGTH, leagueWeight, isCalendarLeague, calendarYear, recFromWorld, rowsOf, seasonKeyOf, shownAvg, tableOf, zoneOf, ZONE_LABEL, type Person, type Ranked, type SeasonAwards, type SeasonRec, type TeamRanked, type Zone, type CupAwards } from './season'
 import { Logo } from './Logo'
 import { unpackCups, played, type Cup } from './fc27comps'
 
@@ -68,27 +68,39 @@ export function Seasons({ world, gameId, pick, openClub }: { world: World; gameI
   </>
 }
 
+/** What a table position earns: next season's competition, promotion or relegation. */
+const qualifies = (z: Zone, league: string) => {
+  const lower = /\((2|3|4)\)$/.test(league) || /Championship|Segunda|Serie B|2\. Bundesliga|Ligue 2|League One|League Two/.test(league)
+  return ({ champion: lower ? 'Promoted' : leagueWeight(league) >= 0.45 || /Belgium/.test(league) ? 'Champions League' : 'Champions League qualifying', ucl: 'Champions League', uclq: 'Champions League qualifying', uel: 'Europa League', uecl: 'Conference League', promo: 'Promoted', promoPO: 'Promotion play-offs', relegPO: 'Relegation play-off', releg: 'Relegated' } as Record<Zone, string>)[z]
+}
+
 // ---- League tables, styled like the game's: zone strip, form of the season, champion badge
 function Tables({ e, world, openClub }: { e: SeasonEntry; world: World; openClub: (id: number) => void }) {
-  const leagues = e.rec.tables.filter(t => t.rows.length >= 14 * 7)
+  const leagues = e.rec.tables.filter(t => t.rows.length >= 10 * 7)
+  const season = leagues.filter(l => !isCalendarLeague(l.name)), calendar = leagues.filter(l => isCalendarLeague(l.name))
   const userLeague = world.career.club?.leagueId
   const [lg, setLg] = useState<number>(-1)
-  const cur = leagues.find(l => l.league === lg) ?? leagues.find(l => l.league === userLeague) ?? leagues[0]
+  const cur = leagues.find(l => l.league === lg) ?? leagues.find(l => l.league === userLeague) ?? season[0] ?? leagues[0]
   if (!cur) return <p className="dim">No league tables in this season's save.</p>
   const rows = tableOf(e.rec, cur.league), size = rows.length, finished = rows.every(r => r.p === (size - 1) * 2)
+  const played = Math.max(0, ...rows.map(r => r.p)), cy = calendarYear(cur.name, e.rec.asOf, played, cur.live)
+  const yearOf = (l: typeof leagues[number]) => calendarYear(l.name, e.rec.asOf, Math.max(0, ...tableOf(e.rec, l.league).map(r => r.p)), l.live)
   const zonesUsed = [...new Set(rows.map(r => zoneOf(cur.name, r.pos, size)).filter(Boolean))] as Zone[]
   return <>
-    <div className="bar"><select value={cur.league} onChange={ev => setLg(+ev.target.value)} aria-label="League">{leagues.map(l => <option key={l.league} value={l.league}>{l.name}</option>)}</select>
-      <span className="count">{finished ? 'Final table' : `As it stands · ${Math.max(...rows.map(r => r.p))} of ${(size - 1) * 2} games`}</span></div>
+    <div className="bar"><select value={cur.league} onChange={ev => setLg(+ev.target.value)} aria-label="League">
+      <optgroup label={`${e.key} season`}>{season.map(l => <option key={l.league} value={l.league}>{l.name}</option>)}</optgroup>
+      {calendar.length > 0 && <optgroup label="Calendar-year leagues">{calendar.map(l => <option key={l.league} value={l.league}>{l.name} · {yearOf(l)}</option>)}</optgroup>}</select>
+      <span className="count">{cy ? `${cy} season · ` : ''}{finished ? 'Final table' : played === 0 ? 'Not started yet' : `As it stands · ${played} of ${(size - 1) * 2} games`}</span></div>
+    {cy && <p className="dim small" style={{ margin: '6px 0 0' }}>{cur.name.replace(/\s*\(\d\)$/, '')} plays a calendar year, so this is its {cy} season, not {e.key}. It counts towards Club and Coach of the Year once it's complete.{cur.live != null && cy < new Date(e.rec.asOf).getUTCFullYear() ? ` Its ${cy + 1} season ${cur.live ? `is ${cur.live} games in` : "hasn't started yet"}.` : ''}</p>}
     <div className="fc-table">
       <div className="fc-head"><span>Pos</span><span>Club</span><span>P</span><span>W</span><span>D</span><span>L</span><span className="hide-s">GF</span><span className="hide-s">GA</span><span>GD</span><span>Pts</span></div>
       {rows.map(r => { const z = zoneOf(cur.name, r.pos, size), user = r.team === world.career.clubId
         return <div key={r.team} className={'fc-row' + (user ? ' user' : '') + (z ? ' z-' + z : '')} onClick={() => world.teamById.has(r.team) && openClub(r.team)}>
-          <span className="fc-pos">{r.pos}</span><span className="fc-club"><TeamCell id={r.team} e={e} world={world} />{r.pos === 1 && finished && z === 'champion' && <span className="champ-tag">Champions</span>}</span>
+          <span className="fc-pos">{r.pos}</span><span className="fc-club"><TeamCell id={r.team} e={e} world={world} />{r.pos === 1 && finished && z === 'champion' && <span className="champ-tag">Champions</span>}{z && <span className={'q-tag z-' + z + (finished ? '' : ' pending')} title={finished ? 'Qualified for' : 'As it stands'}>{qualifies(z, cur.name)}</span>}</span>
           <span>{r.p}</span><span>{r.w}</span><span>{r.d}</span><span>{r.l}</span><span className="hide-s">{r.gf}</span><span className="hide-s">{r.ga}</span><span>{r.gf - r.ga > 0 ? '+' : ''}{r.gf - r.ga}</span><span className="fc-pts">{r.pts}</span></div> })}
     </div>
     {zonesUsed.length > 0 && <div className="zone-legend">{zonesUsed.map(z => <span key={z} className={'z-' + z}><i />{ZONE_LABEL[z]}</span>)}</div>}
-    <p className="dim small">Zones follow the usual real-world allocation for each league; UEFA's extra European Performance Spots and cup-winner places aren't modelled.</p>
+    <p className="dim small">{finished ? 'Tags show what each club qualified for.' : 'Tags show what each club would qualify for if the season ended today.'} Zones follow the usual real-world allocation for each league; UEFA's extra European Performance Spots and cup-winner places aren't modelled.</p>
   </>
 }
 
@@ -191,7 +203,7 @@ function Ballon({ e, world, pick }: { e: SeasonEntry; world: World; pick: (pid: 
 // ---- Hall of fame: every season's winners, with their clubs
 function Fame({ seasons, world, pick }: { seasons: SeasonEntry[]; world: World; pick: (pid: number) => void }) {
   const rows = seasons.map(e => ({ e, a: awardsOf(e) })).reverse()
-  const leagues = [...new Map(rows.flatMap(({ a }) => a.leagues.map(l => [l.leagueId, l.comp.name] as const))).entries()]
+  const leagues = [...new Map(rows.flatMap(({ a }) => a.leagues.map(l => [l.leagueId, l.comp.name] as const))).entries()].sort((x, y) => Number(isCalendarLeague(x[1])) - Number(isCalendarLeague(y[1])))
   const Crest = ({ e, team, size = 18 }: { e: SeasonEntry; team: number; size?: number }) => <TeamCell id={team} e={e} world={world} size={size} />
   const PlayerTile = ({ e, label, r, v, gold }: { e: SeasonEntry; label: string; r?: Ranked; v?: string; gold?: boolean }) =>
     <div className={'fame-tile' + (gold ? ' gold' : '')}><span className="fame-label">{label}</span>{r ? <><button className="fame-name" onClick={() => pick(r.pid)}>{pName(e, r.pid)}</button><Crest e={e} team={r.team} /><small>{v ?? r.value}</small></> : <span className="dim">–</span>}</div>
@@ -216,7 +228,7 @@ function Fame({ seasons, world, pick }: { seasons: SeasonEntry[]; world: World; 
         <ClubTile e={e} label="Club of the Year" team={a.club[0]?.team} sub={a.club[0]?.detail.slice(0, 2).join(' · ')} />
         {cupTile(e, 'UEFA Champions League', 'Champions League')}{cupTile(e, 'UEFA Europa League', 'Europa League')}{cupTile(e, 'UEFA Conference League', 'Conference League')}
       </div></section>)}</div>
-    {leagues.map(([id, name]) => <Fragment key={id}><h2>{name}</h2>
+    {leagues.map(([id, name]) => <Fragment key={id}><h2>{name}{isCalendarLeague(name) ? <small className="dim"> · calendar-year league</small> : null}</h2>
       <div className="table-scroll"><table className="tbl fame"><thead><tr><th>Season</th><th>Champions</th><th>Player of the Season</th><th>Golden Boot</th><th>Playmaker</th><th>Golden Glove</th><th>Young Player</th></tr></thead>
         <tbody>{rows.map(({ e, a }) => { const l = a.leagues.find(x => x.leagueId === id); if (!l) return null
           const P = ({ r, v }: { r?: Ranked; v?: string }) => r ? <span className="fame-cell"><button className="fame-name" onClick={() => pick(r.pid)}>{pName(e, r.pid)}</button><Crest e={e} team={r.team} size={14} /><small>{v ?? r.value}</small></span> : <span className="dim">–</span>
@@ -226,6 +238,19 @@ function Fame({ seasons, world, pick }: { seasons: SeasonEntry[]; world: World; 
 }
 
 // ---- Club: season review and history (used on club pages)
+
+/** Who managed a club in a season: the manager at the save's date, when he took over, and who he replaced if it was mid-season. */
+export function managerStory(e: SeasonEntry, teamId: number, seasons: SeasonEntry[]) {
+  const cur = e.rec.managers.find(m => m[0] === teamId); if (!cur) return null
+  const start = Date.UTC(parseInt(e.key) || new Date(e.rec.asOf).getUTCFullYear(), 6, 1)
+  const since = cur[2], midSeason = since != null && since > start && since <= e.rec.asOf
+  const earlier = (e.rec.pastManagers ?? []).filter(m => m[0] === teamId && m[1] !== cur[1]).map(m => m[1])
+  if (midSeason && !earlier.length) {
+    // The season before (only if it's stored) tells who he replaced.
+    const prevKey = `${parseInt(e.key) - 1}/${String(parseInt(e.key)).slice(2)}`, prev = seasons.find(x => x.key === prevKey)?.rec.managers.find(m => m[0] === teamId)
+    if (prev && prev[1] !== cur[1]) earlier.push(prev[1]) }
+  return { name: cur[1], since, midSeason, replaced: [...new Set(earlier)] }
+}
 
 /** What a club won in a season: trophies (league title, cup finals), lost finals, and individual awards for its players/manager. */
 export function clubHonours(e: SeasonEntry, teamId: number) {
@@ -249,7 +274,7 @@ export function ClubSeasonReview({ teamId, world, seasons, initial, pick }: { te
   useEffect(() => { if (initial) setKey(initial) }, [initial])
   const e = mine.find(s => s.key === key) ?? mine[mine.length - 1]
   if (!e) return <p className="dim">No season data for this club yet. FC 27 saves carry it; import a save near the end of each season to keep it.</p>
-  const { lt, me, finished, zone, trophies, finals, honours, comps } = clubHonours(e, teamId)
+  const { lt, me, finished, zone, trophies, finals, honours, comps } = clubHonours(e, teamId), mgr = managerStory(e, teamId, seasons)
   // squad: club competitions only (no national-team games)
   const rows = rowsOf(e.rec).filter(r => r.team === teamId && comps.get(r.comp)?.kind !== 'international')
   const per = new Map<number, { apps: number; goals: number; assists: number; cs: number; rsum: number; rated: number; comps: string[] }>()
@@ -262,8 +287,9 @@ export function ClubSeasonReview({ teamId, world, seasons, initial, pick }: { te
     {mine.length > 1 && <div className="season-chips small">{mine.map(s => <button key={s.key} className={s === e ? 'on' : ''} onClick={() => setKey(s.key)}>{s.key}</button>)}</div>}
     <div className="review-head">
       <div><span className="arch-kicker">{inProgress ? 'Season so far' : 'Season review'} · {e.key}</span>
-        <h2>{me ? <>{me.pos}{['th', 'st', 'nd', 'rd'][me.pos % 10 > 3 || [11, 12, 13].includes(me.pos % 100) ? 0 : me.pos % 10]} in {lt!.t.name.replace(/\s*\(\d\)$/, '')}</> : 'No league table'}</h2>
-        {zone && <span className={'zone-pill z-' + zone}>{ZONE_LABEL[zone]}{inProgress ? ' (as it stands)' : ''}</span>}</div>
+        <h2>{me ? <>{me.pos}{['th', 'st', 'nd', 'rd'][me.pos % 10 > 3 || [11, 12, 13].includes(me.pos % 100) ? 0 : me.pos % 10]} in {lt!.t.name.replace(/\s*\(\d\)$/, '')}{calendarYear(lt!.t.name, e.rec.asOf, me.p, lt!.t.live) ? ` ${calendarYear(lt!.t.name, e.rec.asOf, me.p, lt!.t.live)}` : ''}</> : 'No league table'}</h2>
+        {zone && <span className={'zone-pill z-' + zone}>{ZONE_LABEL[zone]}{inProgress ? ' (as it stands)' : ''}</span>}
+        {mgr && <p className="review-mgr">Manager: <b>{mgr.name}</b>{mgr.midSeason ? <> · took over {fmtDate(new Date(mgr.since!))}{mgr.replaced.length ? <>, replacing <b>{mgr.replaced.join(', ')}</b></> : null}</> : mgr.since ? <span className="dim"> · in charge since {fmtDate(new Date(mgr.since))}</span> : null}</p>}</div>
       {me && <div className="review-kpis">{[['P', me.p], ['W', me.w], ['D', me.d], ['L', me.l], ['GF', me.gf], ['GA', me.ga], ['Pts', me.pts]].map(([k, v]) => <div key={k}><b>{v}</b><span>{k}</span></div>)}</div>}
     </div>
     {(trophies.length > 0 || finals.length > 0 || honours.length > 0) && <div className="review-honours">
@@ -284,10 +310,11 @@ export function ClubHistory({ teamId, world, seasons, open }: { teamId: number; 
     return { e, ...h, top }
   }).filter(x => x.me || x.top)
   if (!list.length) return <p className="dim">No seasons stored for this club yet. Each season you keep a save for shows up here.</p>
-  return <div className="table-scroll"><table className="tbl history"><thead><tr><th>Season</th><th>League</th><th className="num">Pos</th><th className="num">P</th><th className="num">W-D-L</th><th className="num">GD</th><th className="num">Pts</th><th>Top scorer</th><th>Trophies</th></tr></thead>
+  return <div className="table-scroll"><table className="tbl history"><thead><tr><th>Season</th><th>League</th><th className="num">Pos</th><th className="num">P</th><th className="num">W-D-L</th><th className="num">GD</th><th className="num">Pts</th><th>Manager</th><th>Top scorer</th><th>Trophies</th></tr></thead>
     <tbody>{list.slice().reverse().map(({ e, lt, me, finished, trophies, top, honours }) => <Fragment key={e.key}><tr className="click" onClick={() => open(e.key)}>
-      <td><b>{e.key}</b>{e.live && !finished ? <small className="dim"> so far</small> : null}</td><td>{lt?.t.name.replace(/\s*\(\d\)$/, '') ?? '–'}</td><td className="num">{me?.pos ?? '–'}</td><td className="num">{me?.p ?? '–'}</td><td className="num">{me ? `${me.w}-${me.d}-${me.l}` : '–'}</td><td className="num">{me ? `${me.gf - me.ga > 0 ? '+' : ''}${me.gf - me.ga}` : '–'}</td><td className="num"><b>{me?.pts ?? '–'}</b></td>
+      <td><b>{e.key}</b>{e.live && !finished ? <small className="dim"> so far</small> : null}</td><td>{lt?.t.name.replace(/\s*\(\d\)$/, '') ?? '–'}{lt && me && calendarYear(lt.t.name, e.rec.asOf, me.p, lt.t.live) ? <small className="dim"> {calendarYear(lt.t.name, e.rec.asOf, me.p, lt.t.live)}</small> : null}</td><td className="num">{me?.pos ?? '–'}</td><td className="num">{me?.p ?? '–'}</td><td className="num">{me ? `${me.w}-${me.d}-${me.l}` : '–'}</td><td className="num">{me ? `${me.gf - me.ga > 0 ? '+' : ''}${me.gf - me.ga}` : '–'}</td><td className="num"><b>{me?.pts ?? '–'}</b></td>
+      <td>{(() => { const m = managerStory(e, teamId, seasons); return m ? <>{m.midSeason && m.replaced.length ? <span className="dim">{m.replaced.join(', ')} → </span> : null}{m.name}{m.midSeason ? <small className="dim"> (from {fmtDate(new Date(m.since!))})</small> : null}</> : '–' })()}</td>
       <td>{top && top[1] > 0 ? <>{pName(e, top[0])} <span className="dim">{top[1]}</span></> : '–'}</td><td>{trophies.length ? trophies.map(t => <span key={t} className="trophy small">🏆 {t}</span>) : <span className="dim">–</span>}</td></tr>
-      {honours.length > 0 && <tr className="hist-awards" onClick={() => open(e.key)}><td></td><td colSpan={8}>{honours.map(h => <span key={h} className="honour">★ {h}</span>)}</td></tr>}</Fragment>)}</tbody></table></div>
+      {honours.length > 0 && <tr className="hist-awards" onClick={() => open(e.key)}><td></td><td colSpan={9}>{honours.map(h => <span key={h} className="honour">★ {h}</span>)}</td></tr>}</Fragment>)}</tbody></table></div>
 }
 export { avgOf }

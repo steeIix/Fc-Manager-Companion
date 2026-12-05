@@ -416,6 +416,7 @@ function ClubHeader({ t, world }: { t: Team; world: World }) {
     <div className="body">
       <div className="ovr" title={r ? `Companion rating ${r.score}` : 'Stored game rating'}>{ovr}<small>{r ? 'squad rating' : 'overall'} · <Stars n={t.stars} /></small></div>
       <div className="club-title"><Logo team={t} size={72} className="club-crest" /><div><h1>{t.name}</h1><div className="meta">{t.league}{t.played ? ` · ${ordinal(t.tablePos)} in table, ${t.points} pts from ${t.played}` : ' · season not started'}{t.founded ? ` · est. ${t.founded}` : ''}{t.capacity ? ` · ${t.capacity.toLocaleString()} seats` : ''}{t.id === world.career.clubId ? ' · your club' : ''}</div>
+        {world.managers.get(t.id) && <div className="meta club-mgr">Manager <b>{world.managers.get(t.id)}</b>{world.managerSince.get(t.id) ? <span className="dim"> · since {fmtDate(new Date(world.managerSince.get(t.id)!))}</span> : null}</div>}
         {r && <div className="rating-line">{t.ratingRank ? <><b>{ordinal(t.ratingRank)}</b> strongest {t.gender === 1 ? "women's " : ''}squad in the world{t.ratingLeagueRank ? <> · <b>{ordinal(t.ratingLeagueRank)}</b> in the league</> : null} · </> : null}
           <span className="dim">in-game {t.game.ovr} <Stars n={t.game.stars} />{lag >= 3 ? ' — the game hasn\'t caught up with this squad yet' : ''}</span>
           <button className="text-btn how-btn" onClick={() => setHow(h => !h)} aria-expanded={how}>{how ? 'Hide breakdown' : 'How it\'s rated'}</button></div>}
