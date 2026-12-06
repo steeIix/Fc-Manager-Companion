@@ -432,3 +432,11 @@ Each club's saved team sheet (the 11 position codes in `teamplayerlinks.position
 - **Shape:** the Regular XI uses that formation, named the usual way by `formationName`: wide players join the attacking-midfield band when there is one ("4-2-3-1"), otherwise the forward line ("4-3-3").
 - **Who plays where:** slots are filled by repeatedly taking the best (slot, player) pair. Appearances count in full at a natural position and at half at a neighbouring one, so regulars land in their own positions and a much-used player covering another spot (Dorgu at left-back) beats a bit-part specialist.
 - **Older records:** seasons stored before v54 have no team sheet and fall back to the best-fitting common shape. Re-read saved files to add the sheets.
+
+## League tables from the competition structure (v55)
+
+League tables now come first from each league's League_Stage group in the competition structure (`readStructureTables` in `src/fc27comps.ts`). The older reader, which looks for a run of consecutive standings rows, still fills in any league the structure doesn't cover.
+
+The old reader could miss a whole league. In a March 2028 save it missed LaLiga, Ligue 1, the Belgian Pro League and the Austrian Bundesliga, so Real Madrid's season review said "No league table". The structure tables match the game exactly.
+
+One gap remains: a few leagues have no standings in the save mid-season (the Eredivisie in that save, the Bundesliga in a January 2032 one). The game only keeps a match count and positions in the database for those, so the app can't build their table until the save holds it.

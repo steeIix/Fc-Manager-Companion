@@ -173,3 +173,24 @@ export function readLeagueLive(u: Unpacked, objs: CompObj[], validTeam: (id: num
   }
   return out
 }
+
+/**
+ * League tables straight from the competition structure: each League_Stage group whose clubs are one league's,
+ * keeping the group with the most games played per league (for calendar-year leagues, last year's full table).
+ */
+export function readStructureTables(u: Unpacked, objs: CompObj[], validTeam: (id: number) => boolean, leagueOf: Map<number, number>, size: Map<number, number>) {
+  const stageIds = new Set(objs.filter(o => o.level === 4 && /League_Stage|Regular_Season/.test(o.long)).map(o => o.id))
+  const groups = new Set(objs.filter(o => o.level === 5 && stageIds.has(o.parent)).map(o => o.id))
+  const best = new Map<number, { rows: GRow[]; games: number }>()
+  for (const rows of readGroupRows(u, groups, validTeam).values()) {
+    const real = rows.filter(r => r.team >= 0); if (!real.length) continue
+    const counts = new Map<number, number>(); for (const r of real) { const l = leagueOf.get(r.team); if (l != null) counts.set(l, (counts.get(l) ?? 0) + 1) }
+    const [lg, n] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? []; if (lg == null) continue
+    if (n !== real.length || real.length !== size.get(lg) || new Set(real.map(r => r.team)).size !== real.length) continue
+    const games = real.reduce((t, r) => t + played(r), 0), cur = best.get(lg)
+    if (games > 0 && (!cur || games > cur.games)) best.set(lg, { rows: real, games })
+  }
+  const out = new Map<number, { team: number; w: number; d: number; l: number; gf: number; ga: number; points: number }>()
+  for (const { rows } of best.values()) for (const r of rows) out.set(r.team, { team: r.team, w: r.hw + r.aw, d: r.hd + r.ad, l: r.hl + r.al, gf: r.hgf + r.agf, ga: r.hga + r.aga, points: r.pts })
+  return { out, leagues: new Set(best.keys()) }
+}
