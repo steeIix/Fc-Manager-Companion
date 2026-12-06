@@ -486,3 +486,85 @@ The Sim desk now works one season at a time, with a season picker at the top.
 - **Who's suggested:** only players who played the chosen season. Earlier seasons still count as context (60%, then 35%). Later seasons are ignored.
 - **Club context:** where a team finished and its points per game come from the chosen season's final tables, not the open save's table. A summer save of a new season can't make every club look 0th on 0 pts.
 - **Seasons listed:** only seasons up to the one in the save you have open, because the suggestions and the Lua script apply to that save.
+
+## Sim desk: superstars, prospects, awards, positions and a transfer script (v59)
+
+**Transfer ideas (up to 18).** Five kinds, sorted by kind:
+- **Superstar · time for a new challenge:** 86+, aged 26–31, 2½+ years at a club in a European league that hasn't won the Champions League in the stored seasons. Paired with a big club that went deep in the Champions League and has a starter at least 2 below him. Each club's furthest Champions League stage per season comes from `uclRecord` (cup stages plus the final).
+- **Outgrown his club:** as before, with a small bonus for Champions League depth.
+- **Prospect · ready to step up:** 22 or under, 86+ potential, producing at a smaller club. Paired with a big club where he can win a place.
+- **Prospect · needs minutes:** 21 or under, 85+ potential, in under a third of a big club's games. Suggested as a loan where he'd start.
+- **Not producing · swap:** as before.
+
+**Suggested terms.** Each idea gets terms from `contractFor`:
+- **Fee:** value × contract factor.
+- **Weekly wage:** from rating and the buying league's strength.
+- **Length:** from age. Loans are 12 months.
+
+Tick "Add to script" to include a move and edit its fee, wage, length or loan. `transferLua` builds a Live Editor script with `TransferPlayer` / `LoanPlayer`. It resolves IDs the same way as the rating script and skips anyone no longer at the expected club (checked with `GetTeamIdFromPlayerId`).
+
+**Rating changes.**
+- **Who's eligible:** superstars (84+), young high-potential players (23 or under with 82+ potential, or 21 and under already 78+), and 78+ award winners.
+- **Award bonus:** individual awards add up to +3 (`awardBoost`). Ballon d'Or-level awards count most, league awards scale by league strength, Champions League awards count more than Europa and Conference ones, and races still being decided count half.
+- **Caps on rises:** +2 at 90+, +3 at 87–89, +4 at 84–86.
+- **Young players' potential:** moves with their overall.
+- **List sizes:** up to 20 rises, 20 drops and 12 position-only fixes.
+- **Position changes:** a regular whose club XI plays him in a different job gets a preferred-position change. The rating script sets `preferredposition1` and moves the old position to second.
+
+## Sim desk: transfers after rating changes, five-star destinations, position order kept (v60)
+
+**Transfers come after rating changes.**
+- The rating choices (ticks and edited amounts) now live in `Advisor`.
+- `transferSuggestions(..., adj)` reads every player at his rating after the ticked changes. That covers starters, XI averages, upgrade gaps and wage estimates.
+- A move only stands if it's still an upgrade: Kvaratskhelia → Barcelona over Gordon drops out once Gordon's +6 is ticked.
+- Cards show the adjusted rating with a small +/−, and the list updates as you tick or edit ratings.
+- The transfer script carries both `from` and `after`, so it matches players whether or not the rating script has run first.
+
+**Five-star destinations.**
+- Superstar and "outgrown" moves go only to elite clubs: the Companion's five-star rating, or the game's five stars with 9+ international prestige.
+- No more Brighton → Dortmund.
+
+**Position changes keep the list.**
+- The rating script puts the new position first in `preferredposition1–4` and keeps the others in order below it.
+- If he already had that position, it just moves up. Otherwise the rest shift down one, and only a full list of four loses its last entry.
+- The log shows the old and new position lists.
+
+## Sim desk: transfer ideas ranked on fit, with three clubs each (v61)
+
+`transferSuggestions` now ranks up to three clubs per player (`Dest`: club, who he'd replace, score, notes, terms) with `options()`. The card lets you pick one, and the script uses that pick.
+
+**Position fit.**
+- He replaces a starter in the job he actually plays (`FAM`: RW/RM, LW/LM, ST/CF, CAM, CM, CDM, CB, RB/RWB, LB/LWB, GK), taken from the destination's team sheet.
+- Prospects and resets may be offered one of their other listed positions, at −1.5.
+
+**Form, not just overall.**
+- `eff(p)` = overall plus 2.5 × season score (±5), or the new rating if a ticked rating change covers him.
+- The upgrade is measured against the starter, or a bench player in that role playing as well (the real competition).
+- Minimum upgrade: +2 for superstars and resets, +3 for "outgrown".
+
+**Need.**
+- A weak spot: the starter below the XI's level.
+- League finish: 2nd or lower, and 5th or lower.
+- Champions League exit before the semi-finals.
+- A club that won the league and reached the UCL final with the starter in form gets −3.5 (no pressing need).
+- A bench player already covering the role is −1.
+
+**Compatriots.** +0.5 each, up to three, plus 0.4 if they're international teammates. Named on the card.
+
+**Rivals.**
+- `RIVALS` lists classic rivalries, which are never suggested.
+- A direct top-four rival in the same league is −1.5.
+
+**League.**
+- +1.2 for a new league after four or more years at his club.
+- −0.5 for staying in the same league after five.
+
+**Ambition.**
+- Superstars: Champions League depth and a league title.
+- Outgrown: how much bigger the club is.
+- Prospects: league strength, plus a starter aged 31+.
+
+**Pools.**
+- Superstars and outgrown stars need at least one five-star club. The list is topped up to three with 4½-star clubs of 8+ international prestige, marked.
+- Prospects step up only to 4½-star clubs with 7+ prestige.
+- No club is the first choice more than twice; the next option moves up.

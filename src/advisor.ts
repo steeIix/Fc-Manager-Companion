@@ -12,8 +12,12 @@ export interface SeasonLine {
   z: number
 }
 export interface Verdict { pid: number; lines: SeasonLine[]; z: number; /** suggested overall change */ delta: number; apps: number }
-export interface RatingSuggestion { p: Player; v: Verdict; delta: number; reasons: string[] }
-export interface TransferSuggestion { kind: 'outgrown' | 'swap'; p: Player; from: Team; to: Team; replaces?: Player; incoming?: Player; score: number; reasons: string[] }
+export interface RatingSuggestion { p: Player; v: Verdict; delta: number; potDelta: number; newPos?: string; reasons: string[]; tag: 'star' | 'young' | 'award'; award?: string[] }
+export type TransferKind = 'lastshot' | 'outgrown' | 'breakout' | 'minutes' | 'swap'
+export interface Contract { fee: number; wage: number; months: number; loan: boolean }
+/** A club he could go to: who he'd replace, how well it fits (score) and why. */
+export interface Dest { to: Team; replaces?: Player; score: number; notes: string[]; terms: Contract }
+export interface TransferSuggestion { kind: TransferKind; p: Player; from: Team; options: Dest[]; incoming?: Player; incomingFrom?: Team; score: number; reasons: string[] }
 
 /** The season the suggestions are about: its key and each club's final (or current) table record. */
 export interface SimContext { season: string; table: Map<number, { ppg: number; pos: number; played: number }> }
@@ -97,40 +101,75 @@ function lineText(l: SeasonLine, g: string) {
   return `${l.season}: ${pct(l.avg)} avg, ${inv} in ${l.apps} games${l.league ? ` (${l.league}${l.pos ? `, ${l.teamName} ${l.pos}${['th', 'st', 'nd', 'rd'][l.pos % 10 > 3 || [11, 12, 13].includes(l.pos % 100) ? 0 : l.pos % 10]}` : ''})` : ''}`
 }
 
-/** Players whose seasons say their rating is wrong: the strongest cases up and down, stars first. */
-export function ratingSuggestions(world: World, verdicts: Map<number, Verdict>, ctx?: SimContext, minOvr = 78): { up: RatingSuggestion[]; down: RatingSuggestion[] } {
-  const all: RatingSuggestion[] = []
+/** Individual awards of the season in question, per player: how many rating points they are worth, and their names. */
+export type AwardBoost = Map<number, { bonus: number; labels: string[] }>
+/** Champions League record: each club's furthest stage per season (6 = won), and the stage names. */
+export interface UclRecord { depth: Map<string, Map<number, number>>; seasons: string[] }
+export const UCL_STAGE = ['league phase', 'knockout play-offs', 'round of 16', 'quarter-finals', 'semi-finals', 'final', 'winners']
+
+// Preferred-position ids in the players table, and positions that are the same job on the same side.
+export const POS_ID: Record<string, number> = { GK: 0, RWB: 2, RB: 3, CB: 5, LB: 7, LWB: 8, CDM: 10, RM: 12, CM: 14, LM: 16, CAM: 18, CF: 21, RW: 23, ST: 25, LW: 27 }
+const SAME = [['RM', 'RW'], ['LM', 'LW'], ['RB', 'RWB'], ['LB', 'LWB'], ['CF', 'ST']]
+const samePos = (a: string, b: string) => a === b || SAME.some(([x, y]) => (a === x && b === y) || (a === y && b === x))
+
+const isStar = (p: Player) => p.ovr >= 84
+const isYoung = (p: Player) => (p.age <= 23 && p.pot >= 82 && p.ovr >= 68) || (p.age <= 21 && p.ovr >= 78)
+export interface RatingPlan { up: RatingSuggestion[]; down: RatingSuggestion[]; positions: RatingSuggestion[] }
+
+/** Where he's been playing, if it isn't his listed position: the slot he fills in his club's XI. */
+function playedPos(p: Player, l?: SeasonLine): string | undefined {
+  if (!inXI(p) || !l || l.apps < 20) return
+  const s = baseSlot(p.squadPos); return s in POS_ID && !samePos(s, p.pos) && p.pos !== 'GK' && s !== 'GK' ? s : undefined
+}
+
+/** Players whose season says their rating (or position) is wrong. Superstars and young high-potential players only. */
+export function ratingSuggestions(world: World, verdicts: Map<number, Verdict>, ctx?: SimContext, awards: AwardBoost = new Map()): RatingPlan {
+  const all: RatingSuggestion[] = [], positions: RatingSuggestion[] = []
   for (const v of verdicts.values()) {
-    const p = world.playerById.get(v.pid); if (!p || p.isSpecial || p.gender || p.ovr < minOvr || v.apps < 15 || !v.lines[0] || p.name.startsWith('Unknown')) continue
+    const p = world.playerById.get(v.pid); if (!p || p.isSpecial || p.gender || v.apps < 12 || !v.lines[0] || p.name.startsWith('Unknown')) continue
     if (ctx && v.lines[0].season !== ctx.season) continue   // he has to have played the season in question
+    const aw = awards.get(p.id), star = isStar(p), young = isYoung(p)
+    if (!star && !young && !(aw && p.ovr >= 78)) continue
     const g = posGroup(p.pos), l0 = v.lines[0]
-    // Young players have more room to grow; veterans' drops are more believable than their rises.
     let delta = v.delta
+    // Veterans' rises and youngsters' drops are a point smaller; individual awards add on top (up to +3).
     if (delta > 0 && p.age >= 32) delta = Math.max(1, delta - 1)
-    if (delta < 0 && p.age <= 23) delta = Math.min(-1, delta + 1)
-    if (!delta) continue
+    if (aw) delta = delta + aw.bonus
+    // The higher he already is, the smaller a believable rise: +2 at 90+, +3 at 87–89, +4 at 84–86.
+    const maxUp = p.ovr >= 90 ? 2 : p.ovr >= 87 ? 3 : p.ovr >= 84 ? 4 : 6
+    delta = Math.max(-6, Math.min(maxUp, delta))
+    const newPos = playedPos(p, l0)
     const reasons = [lineText(l0, g)]
     if (v.lines[1]) reasons.push(lineText(v.lines[1], g) + (Math.sign(v.lines[1].z) === Math.sign(v.z) ? ' (the same story)' : ''))
-    reasons.push(`${Math.abs(l0.z) >= 1.5 ? 'Far' : 'Clearly'} ${v.z > 0 ? 'above' : 'below'} ${g === 'GK' ? 'keepers' : g === 'DEF' ? 'defenders' : g === 'MID' ? 'midfielders' : 'forwards'} rated ${p.ovr - 2}–${p.ovr + 2} (${v.z > 0 ? '+' : ''}${v.z.toFixed(1)} sd)`)
+    reasons.push(`${Math.abs(l0.z) >= 1.5 ? 'Far' : Math.abs(l0.z) >= 0.5 ? 'Clearly' : 'A little'} ${v.z >= 0 ? 'above' : 'below'} ${g === 'GK' ? 'keepers' : g === 'DEF' ? 'defenders' : g === 'MID' ? 'midfielders' : 'forwards'} rated ${p.ovr - 2}–${p.ovr + 2} (${v.z > 0 ? '+' : ''}${v.z.toFixed(1)} sd)`)
+    if (aw) reasons.push(`Individual awards: ${aw.labels.join(', ')} (+${aw.bonus})`)
     if (l0.lw >= 0.75) reasons.push(`Done in one of the strongest leagues (${l0.league}, ×${l0.lw})`)
     else if (l0.lw <= 0.35) reasons.push(`${l0.league} is a weaker league (×${l0.lw}), so the change is kept modest`)
-    if (p.age <= 22 && delta > 0) reasons.push(`Only ${p.age} (potential ${p.pot}): growth like this is believable`)
+    let potDelta = 0
+    if (young && delta > 0) { potDelta = Math.max(1, Math.round(delta * 0.75)); reasons.push(`Only ${p.age} (potential ${p.pot}): growth like this is believable, so his potential rises too`) }
+    if (young && delta < 0) { potDelta = delta - 1; reasons.push(`${p.age} with ${p.pot} potential and not delivering it: overall and potential both come down`) }
     if (p.age >= 32 && delta < 0) reasons.push(`${p.age} years old: decline fits`)
-    all.push({ p, v, delta, reasons })
+    if (newPos) reasons.push(`Plays ${newPos} in ${p.team}'s XI (listed ${p.pos}): change his position to ${newPos}`)
+    const x: RatingSuggestion = { p, v, delta, potDelta, newPos, reasons, tag: star ? 'star' : young ? 'young' : 'award', award: aw?.labels }
+    if (delta) all.push(x); else if (newPos) positions.push(x)
   }
-  // Stars first (80+), and no more than four defenders/keepers so the list isn't all full-backs.
-  const strength = (x: RatingSuggestion) => Math.abs(x.v.z) * (1 + (x.p.ovr - 75) / 20)
+  // Strongest cases first, stars weighted up; no more than six defenders/keepers among the rises.
+  // Ranked on the strength of the case (season score plus awards), superstars and top prospects ahead of everyone else.
+  const strength = (x: RatingSuggestion) => (Math.abs(x.v.z) + (awards.get(x.p.id)?.bonus ?? 0) * 0.5)
+    * (x.tag === 'star' ? 1.5 : x.tag === 'young' ? 1.3 + Math.max(0, x.p.pot - 82) / 20 : 0.8) * (1 + Math.max(0, x.p.ovr - 75) / 25)
   const up: RatingSuggestion[] = []; let back = 0
-  for (const x of all.filter(x => x.delta > 0 && x.p.ovr >= 80).sort((a, b) => strength(b) - strength(a))) {
-    const g = posGroup(x.p.pos); if ((g === 'DEF' || g === 'GK') && back >= 4) continue
-    if (g === 'DEF' || g === 'GK') back++; up.push(x); if (up.length >= 10) break }
-  const down = all.filter(x => x.delta < 0 && x.p.ovr >= 82).sort((a, b) => strength(b) - strength(a)).slice(0, 5)
-  return { up, down }
+  for (const x of all.filter(x => x.delta > 0).sort((a, b) => strength(b) - strength(a))) {
+    const g = posGroup(x.p.pos); if ((g === 'DEF' || g === 'GK') && back >= 6) continue
+    if (g === 'DEF' || g === 'GK') back++; up.push(x); if (up.length >= 20) break }
+  const down = all.filter(x => x.delta < 0).sort((a, b) => strength(b) - strength(a)).slice(0, 20)
+  const inLists = new Set([...up, ...down].map(x => x.p.id))
+  // Position-only fixes: stars and prospects playing a different job, plus anyone in the lists above who isn't listed.
+  return { up, down, positions: positions.filter(x => !inLists.has(x.p.id)).sort((a, b) => b.p.ovr - a.p.ovr).slice(0, 12) }
 }
 
 /** A club's level: its XI's average rating, league strength and current results. */
-function clubInfo(t: Team, ctx?: SimContext) {
-  const xi = t.players.filter(inXI), xiAvg = xi.length ? xi.reduce((s, p) => s + p.ovr, 0) / xi.length : t.ovr
+function clubInfo(t: Team, ctx?: SimContext, O: (p: Player) => number = p => p.ovr) {
+  const xi = t.players.filter(inXI), xiAvg = xi.length ? xi.reduce((s, p) => s + O(p), 0) / xi.length : t.ovr
   // Results from the season in question when we have them (its final table), else the open save's table.
   const rec = ctx?.table.get(t.id), played = rec?.played ?? t.played, pos = rec?.pos ?? t.tablePos
   const lw = leagueWeight(t.league), ppg = rec ? rec.ppg : t.played ? t.points / t.played : 1.3
@@ -138,100 +177,271 @@ function clubInfo(t: Team, ctx?: SimContext) {
 }
 const ord = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n % 10 > 3 || [11, 12, 13].includes(n % 100) ? 0 : n % 10]}`
 const zText = (v?: Verdict) => !v ? 'no season stats' : v.z >= 1 ? 'performing well above his rating' : v.z >= 0.3 ? 'performing above his rating' : v.z > -0.3 ? 'performing to his rating' : v.z > -1 ? 'performing below his rating' : 'performing well below his rating'
+const lg = (s: string) => s.replace(/\s*\(\d\)$/, '')
+const money = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : `${Math.round(n / 1e3)}K`
 
-/** Star moves worth considering: stars who've outgrown their club, and big names not producing with someone better waiting. */
-export function transferSuggestions(world: World, verdicts: Map<number, Verdict>, ctx?: SimContext, max = 15): TransferSuggestion[] {
+/** Suggested terms: fee from his value and contract, weekly wage from his rating and the buying league, length from his age. */
+export function contractFor(p: Player, to: Team, loan: boolean, year: number, ovr = p.ovr): Contract {
+  if (loan) return { fee: 0, wage: p.wage ?? 0, months: 12, loan: true }
+  const left = Math.max(0, (p.contractUntil || year + 2) - year)
+  const fee = Math.round(p.value * (left <= 1 ? 0.7 : left === 2 ? 0.95 : 1.15) * (ovr >= 86 ? 1.1 : 1) / 5e5) * 5e5
+  const lw = leagueWeight(to.league), est = 2500 * Math.exp(0.135 * (ovr - 60)) * (0.5 + 1.1 * lw)
+  const wage = Math.round(Math.max(est, (p.wage ?? 0) * 1.2) / 1000) * 1000
+  const months = p.age <= 27 ? 60 : p.age <= 29 ? 48 : p.age <= 31 ? 36 : 24
+  return { fee: Math.max(fee, 5e5), wage, months, loan: false }
+}
+
+// Classic rivalries: a player doesn't cross these lines (or very rarely), so they're never suggested.
+const RIVALS: [string, string][] = [
+  ['Manchester City', 'Manchester United'], ['Liverpool', 'Manchester United'], ['Liverpool', 'Everton'], ['Arsenal', 'Tottenham Hotspur'], ['Chelsea', 'Tottenham Hotspur'],
+  ['Newcastle United', 'Sunderland'], ['Aston Villa', 'Birmingham City'], ['Real Madrid', 'FC Barcelona'], ['Real Madrid', 'Atlético de Madrid'], ['FC Barcelona', 'RCD Espanyol'],
+  ['Sevilla FC', 'Real Betis'], ['Athletic Club de Bilbao', 'Real Sociedad'], ['Inter', 'AC Milan'], ['Inter', 'Juventus'], ['Roma', 'Lazio'], ['Juventus', 'Torino'], ['Napoli', 'Juventus'],
+  ['Bayern München', 'Borussia Dortmund'], ['Borussia Dortmund', 'FC Schalke 04'], ['Hamburger SV', 'Werder Bremen'], ['Paris Saint-Germain', 'Olympique de Marseille'],
+  ['Olympique Lyonnais', 'AS Saint-Étienne'], ['Benfica', 'Sporting CP'], ['Benfica', 'FC Porto'], ['Sporting CP', 'FC Porto'], ['Ajax', 'Feyenoord'], ['Ajax', 'PSV'],
+  ['Galatasaray', 'Fenerbahçe'], ['Galatasaray', 'Beşiktaş'], ['Fenerbahçe', 'Beşiktaş'], ['Celtic', 'Rangers'], ['Club Brugge', 'Cercle Brugge'], ['Boca Juniors', 'River Plate'],
+  ['Al Hilal', 'Al Nassr'], ['Al Ittihad', 'Al Ahli'],
+]
+const isRival = (a: string, b: string) => RIVALS.some(([x, y]) => (x === a && y === b) || (x === b && y === a))
+// Position families: the job he does, ignoring which flank variant of it.
+const FAM: Record<string, string> = { RM: 'RW', RW: 'RW', LM: 'LW', LW: 'LW', ST: 'ST', CF: 'ST', CAM: 'CAM', CM: 'CM', CDM: 'CDM', CB: 'CB', RB: 'RB', RWB: 'RB', LB: 'LB', LWB: 'LB', GK: 'GK' }
+const fam = (pos: string) => FAM[baseSlot(pos)] ?? baseSlot(pos)
+
+/** Star and prospect moves worth considering, each with up to three clubs ranked on fit. Nothing is simulated: it reads the
+ *  chosen season (form, tables, Champions League) and the squads as they'll be after the ticked rating changes. */
+export function transferSuggestions(world: World, verdicts: Map<number, Verdict>, ctx?: SimContext, ucl?: UclRecord, adj: Map<number, number> = new Map(), max = 18): TransferSuggestion[] {
+  // Every rating is read as it will be after the rating changes you've ticked.
+  const O = (p: Player) => p.ovr + (adj.get(p.id) ?? 0)
   const clubs = world.teams.filter(t => !t.isSpecial && !t.isYouth && !t.isFreeAgentPool && !t.gender && t.leagueId && t.players.length >= 15 && !WOMEN.test(t.league))
-  const info = new Map(clubs.map(t => [t.id, clubInfo(t, ctx)]))
-  // Only verdicts that include the season in question.
+  const info = new Map(clubs.map(t => [t.id, clubInfo(t, ctx, O)]))
   if (ctx) verdicts = new Map([...verdicts].filter(([, v]) => v.lines[0]?.season === ctx.season))
+  /** Rating as he's actually playing: overall plus form (z), unless a ticked rating change already reflects his form. */
+  const eff = (p: Player) => { if (adj.has(p.id)) return O(p); const v = verdicts.get(p.id); return v ? O(p) + Math.max(-5, Math.min(5, 2.5 * v.z)) : O(p) - 1 }
+  const effText = (p: Player) => { const e = eff(p), d = adj.get(p.id), v = verdicts.get(p.id)
+    return d ? `${O(p)} after the suggested ${d > 0 ? '+' : ''}${d}` : !v ? `${p.ovr}, no season stats` : Math.abs(e - p.ovr) < 1 ? `${p.ovr}, playing to it` : `${p.ovr}, playing like a ${e.toFixed(0)}` }
   const big = clubs.filter(t => info.get(t.id)!.lw >= 0.65 && info.get(t.id)!.xiAvg >= 80)
-  const user = world.career.clubId
-  const out: TransferSuggestion[] = []
+  // Elite: five-star clubs (the Companion's rating, or the game's with top European prestige). Superstars and stars move only to these.
+  const elite = big.filter(t => t.stars >= 5 || (t.game.stars >= 5 && t.intlPrestige >= 9))
+  const nearElite = big.filter(t => t.stars >= 4.5 && t.intlPrestige >= 8)
+  const user = world.career.clubId, year = world.career.asOf.getUTCFullYear()
+  const season = ctx?.season ?? ucl?.seasons[ucl.seasons.length - 1] ?? ''
+  const uclDepth = (team: number, s = season) => ucl?.depth.get(s)?.get(team) ?? -1
+  const uclText = (team: number) => { const d = uclDepth(team); return d < 0 ? 'not in the Champions League' : d === 6 ? 'won the Champions League' : d === 5 ? 'lost the Champions League final' : `out in the Champions League ${UCL_STAGE[d]}` }
   const lastLine = (pid: number) => verdicts.get(pid)?.lines[0]
   const perfLine = (p: Player) => { const l = lastLine(p.id); return l ? `${l.season}: ${pct(l.avg)} avg, ${l.goals} G, ${l.assists} A in ${l.apps} games` : 'no stats this season' }
+  const skip = (p: Player, t: Team) => p.isSpecial || t.id === user || !!p.onLoanFrom || p.name.startsWith('Unknown')
+  const yearsAt = (p: Player) => (world.career.asOf.getTime() - p.joined.getTime()) / 3.156e10
+  const where = (pos: number) => pos ? ord(pos) : '–'
 
-  // 1. Stars who have outgrown their club.
+  type Mode = 'lastshot' | 'outgrown' | 'breakout' | 'minutes' | 'reset'
+  /** Rank clubs for him: position fit, upgrade on the starter (by form, not just overall), whether they need it, compatriots, rivals, league change. */
+  function options(p: Player, from: Team, pool: Team[], mode: Mode, fallback?: Team[]): Dest[] {
+    const ci = info.get(from.id)!, years = yearsAt(p), myFam = fam(p.pos), alt = new Set(p.positions.slice(1).map(fam))
+    const out: Dest[] = []
+    for (const d of pool) {
+      if (d.id === from.id || isRival(d.name, from.name)) continue
+      if (mode === 'minutes' && d.id === user) continue
+      const di = info.get(d.id)!, notes: string[] = []
+      // The starter he'd replace: the weakest (by form) in his own position; his other listed positions only at a cost.
+      let inc: Player | null = null, secondary = false
+      for (const x of di.xi) { const f = fam(x.squadPos)
+        if (f === myFam && (!inc || secondary || eff(x) < eff(inc))) { inc = x; secondary = false }
+        else if (alt.has(f) && (mode === 'breakout' || mode === 'minutes' || mode === 'reset') && (!inc || (secondary && eff(x) < eff(inc)))) { inc = x; secondary = true } }
+      if (!inc) continue
+      // Cover: someone on their bench in that role playing as well as the starter is the real competition.
+      const cover = d.players.find(x => !inXI(x) && x.id !== p.id && fam(x.pos) === fam(inc!.squadPos) && eff(x) >= eff(inc!) && (verdicts.get(x.id)?.apps ?? 0) >= 10)
+      const up = eff(p) - Math.max(eff(inc), cover ? eff(cover) : 0)
+      const minUp = mode === 'lastshot' ? 2 : mode === 'outgrown' ? 3 : mode === 'reset' ? 2 : mode === 'minutes' ? 0 : -1
+      if (up < minUp && !(mode === 'breakout' && inc.age >= 31)) continue
+      let score = Math.min(6, up) * 0.6
+      notes.push(`${secondary ? `Would play ${baseSlot(inc.squadPos)} (not his main position)` : `Takes ${baseSlot(inc.squadPos)}`} from ${inc.name} (${effText(inc)})`)
+      if (secondary) score -= 1.5
+      // Do they need him? A weak spot in their XI, and how far they were from winning.
+      const gap = di.xiAvg - eff(inc), dd = uclDepth(d.id)
+      let need = Math.max(-2, Math.min(4, gap)) * 0.4 + (di.pos >= 2 ? 0.8 : 0) + (di.pos >= 5 ? 0.8 : 0) + (dd >= 0 && dd < 4 ? 0.6 : 0)
+      const inForm = (verdicts.get(inc.id)?.z ?? 0) >= 0.3
+      if (di.pos === 1 && dd >= 5 && inForm) { need -= 3.5; notes.push(`Won ${lg(d.league)}, ${uclText(d.id).replace('the Champions League', 'UCL')}, and ${inc.name} is in form: no pressing need`) }
+      else if (gap >= 2) notes.push(`${baseSlot(inc.squadPos)} is a weak spot: ${inc.name} is ${gap.toFixed(0)} below their XI's level`)
+      else if (di.pos >= 2) notes.push(`${d.name} ${ctx ? 'finished' : 'are'} ${where(di.pos)}${dd >= 0 ? `, ${uclText(d.id)}` : ''}: room to improve`)
+      score += need
+      if (cover) { score -= 1; notes.push(`Already has cover: ${cover.name} (${effText(cover)})`) }
+      // Compatriots: players he knows from his national team, or who'd make the move easier.
+      const mates = d.players.filter(x => x.id !== p.id && x.nationality === p.nationality && !x.isYouth)
+      if (mates.length) { score += Math.min(3, mates.length) * 0.5 + (mates.some(x => x.nationalTeam && p.nationalTeam) ? 0.4 : 0)
+        const intl = mates.filter(x => x.nationalTeam && p.nationalTeam)
+        const named = mates.filter(x => !x.name.startsWith('Unknown') && !x.name.includes('?')).sort((a, b) => b.ovr - a.ovr).slice(0, 3).map(x => x.name)
+        notes.push(`${mates.length} ${p.nation} player${mates.length === 1 ? '' : 's'} there${named.length ? ` (${named.join(', ')}${mates.length > named.length ? ', …' : ''})` : ''}${intl.length ? `, ${intl.length} of them international teammates` : ''}`) }
+      // League: a fresh challenge after years in one league; a direct league rival is a harder sell.
+      if (d.leagueId !== from.leagueId) { if (years >= 4) { score += 1.2; notes.push(`A new league after ${years.toFixed(0)} years in ${lg(from.league)}`) } }
+      else {
+        if (years >= 5) score -= 0.5
+        if (ci.pos > 0 && ci.pos <= 4 && di.pos > 0 && di.pos <= 4) { score -= 1.5; notes.push(`A direct ${lg(d.league)} rival (${where(ci.pos)} vs ${where(di.pos)}): ${from.name} won't want to strengthen them`) }
+      }
+      // What the move is for.
+      if (mode === 'lastshot') { score += Math.max(0, dd) * 0.5 + (di.pos === 1 ? 0.5 : 0); if (dd >= 3) notes.push(`${d.name} ${uclText(d.id)}: a real shot at it`) }
+      if (mode === 'outgrown') score += (di.level - ci.level) / 3
+      if (mode === 'breakout' || mode === 'minutes') { if (inc.age >= 31) { score += 1; notes.push(`${inc.name} is ${inc.age}: the place opens up soon`) } score += di.lw * 1.5 }
+      if (mode === 'reset') score += di.level / 10
+      if (d.id === user) notes.push('Your club')
+      out.push({ to: d, replaces: inc, score, notes, terms: contractFor(p, d, mode === 'minutes', year, O(p)) })
+    }
+    const best = out.sort((a, b) => b.score - a.score).slice(0, 3)
+    // Fewer than three that fit? Top up from the next tier, marked as such.
+    if (best.length < 3 && fallback) {
+      const more = options(p, from, fallback.filter(t => !pool.includes(t)), mode).slice(0, 3 - best.length)
+      for (const m of more) m.notes.unshift('Not a five-star club, but a big step up')
+      best.push(...more)
+    }
+    return best
+  }
+
+  const out: TransferSuggestion[] = []
+  const add = (s: Omit<TransferSuggestion, 'score'>, base: number) => {
+    // Stars need at least one five-star club; the next tier only tops the list up.
+    if (!s.options.length || ((s.kind === 'lastshot' || s.kind === 'outgrown') && !elite.includes(s.options[0].to))) return
+    out.push({ ...s, score: base + s.options[0].score }) }
+  const leagueYears = (p: Player, t: Team) => { const y = yearsAt(p); return y >= 4 ? `${y.toFixed(0)} years at ${t.name}, all in ${lg(t.league)}` : null }
+
+  // 1. Superstars who've been at a club for years without the Champions League, at or past their peak.
   for (const t of clubs) {
     const ci = info.get(t.id)!
     for (const p of t.players) {
-      // Stars (85+), or 83+ prospects aged 23 and under.
-      if (p.ovr < (p.age <= 23 ? 83 : 85) || p.age > 31 || p.isSpecial || t.id === user || p.onLoanFrom || p.name.startsWith('Unknown')) continue
-      // Only on the evidence of his seasons, and only at a club that can't realistically win.
-      const v = verdicts.get(p.id); if (!v || v.z < -0.3) continue
-      const above = p.ovr - ci.xiAvg, weakLeague = ci.lw <= 0.45, struggling = ci.played >= 10 && ci.pos > 0 && ci.ppg < 1.4
-      const contending = !weakLeague && (ci.ppg >= 1.9 || (ci.pos > 0 && ci.pos <= 2))
-      if (contending || !(weakLeague || struggling || (above >= 6 && ci.ppg < 1.8))) continue
-      // The best bigger club with a starter he'd clearly improve on.
-      let best: { to: Team; inc: Player; score: number } | null = null
-      for (const d of big) {
-        if (d.id === t.id) continue
-        const di = info.get(d.id)!; if (di.level < ci.level + 2 || di.xiAvg < p.ovr - 5) continue
-        if (!(di.ppg >= 1.7 || (di.pos > 0 && di.pos <= 4))) continue   // a club that's competing
-        for (const inc of di.xi) {
-          if (!canPlay(p, inc.squadPos) || inc.ovr > p.ovr - 3) continue
-          const iv = verdicts.get(inc.id), score = (p.ovr - inc.ovr) + (di.level - ci.level) / 3 + (v?.z ?? 0) * 2 - (iv?.z ?? 0) * 1.5
-          if (!best || score > best.score) best = { to: d, inc, score }
-        }
-      }
-      if (!best) continue
-      const di = info.get(best.to.id)!
-      out.push({ kind: 'outgrown', p, from: t, to: best.to, replaces: best.inc, score: best.score + (above >= 6 ? 2 : 0), reasons: [
-        `${p.ovr} OVR at ${t.name}, ${above >= 1 ? `${above.toFixed(0)} above his XI's average (${ci.xiAvg.toFixed(0)})` : `whose XI averages ${ci.xiAvg.toFixed(0)}`}`,
-        weakLeague ? `${t.league.replace(/\s*\(\d\)$/, '')} is a weaker league (×${ci.lw})` : struggling ? `${t.name} ${ctx ? `finished ${ord(ci.pos)}` : `are ${ord(ci.pos)}`} with ${ci.ppg.toFixed(2)} pts/game` : `${t.name}: ${ci.pos ? `${ctx ? 'finished ' : ''}${ord(ci.pos)}` : 'mid-table'}, ${ci.ppg.toFixed(2)} pts/game`,
+      if (O(p) < 86 || p.age < 26 || p.age > 31 || skip(p, t)) continue
+      const years = yearsAt(p); if (!(years >= 2.5)) continue
+      const seasonsThere = (ucl?.seasons ?? []).filter(s => +s.slice(0, 4) >= p.joined.getUTCFullYear() - (p.joined.getUTCMonth() < 6 ? 1 : 0))
+      if (seasonsThere.some(s => uclDepth(t.id, s) === 6)) continue
+      const v = verdicts.get(p.id); if (!v || v.z < -0.8 || ci.lw < 0.45) continue
+      add({ kind: 'lastshot', p, from: t, options: options(p, t, elite, 'lastshot', nearElite), reasons: [
+        `${years.toFixed(0)} years at ${t.name} (since ${p.joined.getUTCFullYear()}), no Champions League in the season${seasonsThere.length === 1 ? '' : 's'} tracked here (${seasonsThere.length > 1 ? `${seasonsThere[0]}–${seasonsThere[seasonsThere.length - 1]}` : seasonsThere[0] ?? season})`,
+        `${t.name} ${uclText(t.id)} in ${season}${ci.pos ? `, ${ctx ? 'finished' : 'are'} ${ord(ci.pos)} in the league` : ''}`,
+        `${p.age} now: if he's going to win it, the next two or three seasons are the window`,
         `${perfLine(p)}, ${zText(v)}`,
-        `${best.to.name}${best.to.id === user ? ' (your club)' : ''} (${di.pos ? ord(di.pos) : '–'}, ${di.ppg.toFixed(2)} pts/game) start ${best.inc.name} at ${baseSlot(best.inc.squadPos)}: ${best.inc.ovr} OVR, ${zText(verdicts.get(best.inc.id))}`,
-        p.age <= 24 ? `Only ${p.age}: the right time to step up` : `${p.age}: in his prime`,
-      ] })
+      ] }, (O(p) - 86) * 1.5 + (years - 2.5) * 0.5)
     }
   }
 
-  // 2. Big names not producing, with someone producing who could take the place.
+  // 2. Stars and top prospects who have outgrown their club.
+  for (const t of clubs) {
+    const ci = info.get(t.id)!
+    for (const p of t.players) {
+      if (O(p) < (p.age <= 23 ? 83 : 85) || p.age > 31 || skip(p, t)) continue
+      const v = verdicts.get(p.id); if (!v || v.z < -0.3) continue
+      const above = O(p) - ci.xiAvg, weakLeague = ci.lw <= 0.45, struggling = ci.played >= 10 && ci.pos > 0 && ci.ppg < 1.4
+      const contending = !weakLeague && (ci.ppg >= 1.9 || (ci.pos > 0 && ci.pos <= 2))
+      if (contending || !(weakLeague || struggling || (above >= 6 && ci.ppg < 1.8))) continue
+      const ly = leagueYears(p, t)
+      add({ kind: 'outgrown', p, from: t, options: options(p, t, elite, 'outgrown', nearElite), reasons: [
+        `${O(p)} OVR at ${t.name}, ${above >= 1 ? `${above.toFixed(0)} above his XI's average (${ci.xiAvg.toFixed(0)})` : `whose XI averages ${ci.xiAvg.toFixed(0)}`}`,
+        weakLeague ? `${lg(t.league)} is a weaker league (×${ci.lw})` : `${t.name} ${ctx ? 'finished' : 'are'} ${ci.pos ? ord(ci.pos) : 'mid-table'} with ${ci.ppg.toFixed(2)} pts/game`,
+        `${perfLine(p)}, ${zText(v)}`,
+        ...(ly ? [ly] : []),
+        p.age <= 24 ? `Only ${p.age}: the right time to step up` : `${p.age}: in his prime`,
+      ] }, 1 + (above >= 6 ? 1 : 0))
+    }
+  }
+
+  // 3. Young high-potential players producing at a smaller club: ready for the next step.
+  for (const t of clubs) {
+    const ci = info.get(t.id)!
+    for (const p of t.players) {
+      if (p.age > 22 || p.pot < 86 || O(p) < 74 || O(p) >= (p.age <= 23 ? 83 : 85) || skip(p, t)) continue
+      const v = verdicts.get(p.id); if (!v || v.z < 0.4 || v.lines[0].apps < 20) continue
+      const pool = big.filter(d => info.get(d.id)!.level >= ci.level + 3 && d.stars >= 4.5 && d.intlPrestige >= 7)   // a real step up: a big name
+      add({ kind: 'breakout', p, from: t, options: options(p, t, pool, 'breakout'), reasons: [
+        `${p.age} with ${p.pot} potential, ${O(p)} now`,
+        `${perfLine(p)}, ${zText(v)}`,
+        `${t.name}: ${ci.pos ? `${ord(ci.pos)} in ${lg(t.league)}` : lg(t.league)}${ci.lw <= 0.45 ? ` (a weaker league, ×${ci.lw})` : ''}`,
+      ] }, v.z * 2 + (p.pot - 85) + 1)
+    }
+  }
+
+  // 4. Top prospects at big clubs who aren't playing: a loan where they'd start.
+  for (const t of big) {
+    if (t.id === user) continue
+    const ci = info.get(t.id)!
+    for (const p of t.players) {
+      if (p.age > 21 || p.pot < 85 || O(p) < 70 || skip(p, t)) continue
+      const l = verdicts.get(p.id)?.lines[0], apps = l?.season === season ? l.apps : 0, games = Math.max(ci.played, 20) * 1.3
+      if (apps > games * 0.35) continue
+      const pool = clubs.filter(d => { const di = info.get(d.id)!; return di.lw >= 0.45 && di.xiAvg <= O(p) + 3 && di.xiAvg >= O(p) - 6 })
+      add({ kind: 'minutes', p, from: t, options: options(p, t, pool, 'minutes'), reasons: [
+        `${p.age} with ${p.pot} potential, ${O(p)} now`,
+        `${apps ? `Only ${apps} games` : 'Barely played'} for ${t.name} in ${season}`,
+        'A season of first-team football is what turns potential into rating',
+      ] }, (p.pot - 84) * 1.5)
+    }
+  }
+
+  // 5. Big names not producing, with someone producing who could take the place.
   for (const d of big) {
     if (d.id === user) continue
     const di = info.get(d.id)!
     for (const star of di.xi) {
-      const sv = verdicts.get(star.id); if (star.ovr < 84 || !sv || sv.z > -0.6 || sv.apps < 15) continue
-      const slot = star.squadPos
+      const sv = verdicts.get(star.id); if (O(star) < 84 || !sv || sv.z > -0.6 || sv.apps < 15) continue
+      const slotFam = fam(star.squadPos)
       let bestIn: { p: Player; score: number; from: Team } | null = null
-      for (const t of clubs) { if (t.id === d.id || info.get(t.id)!.level >= di.level) continue
+      for (const t of clubs) { if (t.id === d.id || info.get(t.id)!.level >= di.level || isRival(t.name, d.name)) continue
         for (const c of t.players) { const cv = verdicts.get(c.id)
-          if (!cv || cv.z < 0.8 || c.ovr < star.ovr - 7 || c.age > 30 || !canPlay(c, slot) || c.isSpecial || t.id === user || c.name.startsWith('Unknown')) continue
-          const score = cv.z * 3 + (c.ovr - star.ovr) * 0.5 + (30 - c.age) * 0.1
+          if (!cv || cv.z < 0.8 || O(c) < O(star) - 7 || c.age > 30 || fam(c.pos) !== slotFam || skip(c, t)) continue
+          const score = cv.z * 3 + (O(c) - O(star)) * 0.5 + (30 - c.age) * 0.1
           if (!bestIn || score > bestIn.score) bestIn = { p: c, score, from: t } } }
       if (!bestIn) continue
-      // Where the star could restart: a decent club where he'd be among the best.
-      let dest: Team | null = null, dScore = -1e9
-      for (const t of clubs) { const ti = info.get(t.id)!; if (t.id === d.id || ti.lw < 0.45 || ti.xiAvg > star.ovr - 2 || ti.xiAvg < star.ovr - 9) continue
-        const s = ti.level + (t.players.some(x => inXI(x) && canPlay(star, x.squadPos) && x.ovr < star.ovr - 4) ? 3 : 0); if (s > dScore) { dScore = s; dest = t } }
-      if (!dest) continue
+      const pool = clubs.filter(t => { const ti = info.get(t.id)!; return ti.lw >= 0.45 && ti.xiAvg <= O(star) - 2 && ti.xiAvg >= O(star) - 9 })
       const sl = lastLine(star.id), il = lastLine(bestIn.p.id)
-      out.push({ kind: 'swap', p: star, from: d, to: dest, incoming: bestIn.p, score: -sv.z * 3 + bestIn.score, reasons: [
-        `${star.ovr} OVR but ${zText(sv)}: ${sl ? `${pct(sl.avg)} avg, ${sl.goals} G, ${sl.assists} A in ${sl.apps} games` : ''}`,
-        `${bestIn.p.name} (${bestIn.from.name}, ${bestIn.p.ovr} OVR, ${bestIn.p.age}) is ${zText(verdicts.get(bestIn.p.id))}${il ? `: ${pct(il.avg)} avg, ${il.goals} G, ${il.assists} A in ${il.apps} games` : ''}`,
-        `Both play ${baseSlot(slot)} for their clubs' shape`,
-        `${star.name} could reset at ${dest.name} (${dest.league.replace(/\s*\(\d\)$/, '')}), where he'd be one of the best players`,
-      ] })
+      add({ kind: 'swap', p: star, from: d, incoming: bestIn.p, incomingFrom: bestIn.from, options: options(star, d, pool, 'reset'), reasons: [
+        `${O(star)} OVR but ${zText(sv)}: ${sl ? `${pct(sl.avg)} avg, ${sl.goals} G, ${sl.assists} A in ${sl.apps} games` : ''}`,
+        `${bestIn.p.name} (${bestIn.from.name}, ${O(bestIn.p)} OVR, ${bestIn.p.age}) is ${zText(verdicts.get(bestIn.p.id))}${il ? `: ${pct(il.avg)} avg, ${il.goals} G, ${il.assists} A in ${il.apps} games` : ''}`,
+        `Both play ${baseSlot(star.squadPos)}; ${star.name} could reset somewhere he'd be one of the best players`,
+      ] }, -sv.z * 2 + bestIn.score * 0.5)
     }
   }
-  // Best first, one suggestion per player, no club used more than twice as a destination.
+  // Best of each kind, superstars and prospects first; one suggestion per player; no club the first choice more than twice.
+  const QUOTA: Record<TransferKind, number> = { lastshot: 5, outgrown: 4, breakout: 4, minutes: 3, swap: 3 }
   out.sort((a, b) => b.score - a.score)
-  const seen = new Set<number>(), destCount = new Map<number, number>(), picked: TransferSuggestion[] = []
+  const seen = new Set<number>(), destCount = new Map<number, number>(), kindCount = new Map<TransferKind, number>(), picked: TransferSuggestion[] = []
   for (const s of out) {
-    if (seen.has(s.p.id) || (s.incoming && seen.has(s.incoming.id)) || (destCount.get(s.to.id) ?? 0) >= 2) continue
-    seen.add(s.p.id); if (s.incoming) seen.add(s.incoming.id); destCount.set(s.to.id, (destCount.get(s.to.id) ?? 0) + 1); picked.push(s)
+    // If the top club is already used twice, the next option moves up.
+    const opts = s.options.filter(o => (destCount.get(o.to.id) ?? 0) < 2); if (!opts.length) continue
+    if (seen.has(s.p.id) || (s.incoming && seen.has(s.incoming.id)) || (kindCount.get(s.kind) ?? 0) >= QUOTA[s.kind]) continue
+    const s2 = { ...s, options: [...opts, ...s.options.filter(o => !opts.includes(o))] }
+    seen.add(s.p.id); if (s.incoming) seen.add(s.incoming.id); destCount.set(opts[0].to.id, (destCount.get(opts[0].to.id) ?? 0) + 1); kindCount.set(s.kind, (kindCount.get(s.kind) ?? 0) + 1); picked.push(s2)
     if (picked.length >= max) break
   }
-  return picked
+  const order: TransferKind[] = ['lastshot', 'outgrown', 'breakout', 'minutes', 'swap']
+  return picked.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.score - a.score)
 }
 
-/** A Live Editor Lua script that moves the chosen players' attributes (and so their overall) by the given amounts. */
-export function luaScript(changes: { id: number; name: string; ovr: number; delta: number }[], when: string): string {
-  const rows = changes.map(c => `  [${c.id}] = { delta = ${c.delta}, name = ${JSON.stringify(c.name)}, from = ${c.ovr} },`).join('\n')
-  return `-- FC Manager Companion: rating adjustments (generated ${when})
--- Run in Live Editor with your career loaded: Lua Engine -> paste -> Execute.
--- Back up your save first. Each listed player's attributes move by "delta" (1-99), which moves his overall
--- by about the same amount; overallrating is set too, and potential is raised if it would end up below it.
+const LUA_FIND = `-- Live Editor may number players one off from the save file: match by ID and overall (an ID one off only on an exact overall).
+-- "after" is his overall once the suggested rating change is made, so this works before or after the rating script.
+local function scan(list)
+  local players = LE.db:GetTable("players")
+  local rec = players:GetFirstRecord()
+  local function pick(id, ovr)
+    local c = list[id]
+    local function near(c, d) return c and not c.rec and (math.abs(ovr - c.from) <= d or (c.after and math.abs(ovr - c.after) <= d)) end
+    if near(c, 1) then return c end
+    for _, k in ipairs({ id - 1, id + 1 }) do
+      c = list[k]
+      if near(c, 0) then return c end
+    end
+  end
+  while rec > 0 do
+    local id = players:GetRecordFieldValue(rec, "playerid")
+    local c = pick(id, players:GetRecordFieldValue(rec, "overallrating"))
+    if c then c.rec = rec; c.id = id end
+    rec = players:GetNextValidRecord()
+  end
+  return players
+end
+local function log(msg) if LOGGER then LOGGER:LogInfo(msg) else print(msg) end end`
+
+/** A Live Editor Lua script: overall (attributes), potential and preferred position for the chosen players. */
+export function luaScript(changes: { id: number; name: string; ovr: number; delta: number; potDelta: number; pos?: string }[], when: string): string {
+  const rows = changes.map(c => `  [${c.id}] = { delta = ${c.delta}, pot = ${c.potDelta}, pos = ${c.pos ? POS_ID[c.pos] : -1}, name = ${JSON.stringify(c.name)}, from = ${c.ovr} },`).join('\n')
+  return `-- FC Manager Companion: rating and position changes (${when})
+-- Run in Live Editor with your career loaded: Lua Engine -> paste -> Execute. Back up your save first.
+-- delta: every attribute moves by this much (so the overall moves about the same); overallrating is set too.
+-- pot: potential change (never below the new overall). pos: position to put first in his list (-1 = unchanged);
+-- his other positions are kept, in order, below it.
 local changes = {
 ${rows}
 }
@@ -240,48 +450,102 @@ local OUTFIELD = { "acceleration", "sprintspeed", "agility", "balance", "jumping
   "finishing", "freekickaccuracy", "headingaccuracy", "longpassing", "shortpassing", "defensiveawareness",
   "shotpower", "longshots", "standingtackle", "slidingtackle", "volleys", "curve", "penalties" }
 local KEEPER = { "gkdiving", "gkhandling", "gkkicking", "gkreflexes", "gkpositioning", "reactions" }
-
 local function clamp(v) if v < 1 then return 1 elseif v > 99 then return 99 end return v end
-local function log(msg) if LOGGER then LOGGER:LogInfo(msg) else print(msg) end end
+${LUA_FIND}
 
-local players = LE.db:GetTable("players")
-local rec = players:GetFirstRecord()
+local players = scan(changes)
 local done, wanted = 0, 0
-for _ in pairs(changes) do wanted = wanted + 1 end
--- Match by player ID and his overall at the time of the suggestion (an ID one off is accepted only when the
--- overall matches exactly, in case Live Editor numbers players differently from the save file).
-local function find(id, ovr)
-  local c = changes[id]
-  if c and math.abs(ovr - c.from) <= 1 and not c.done then return c end
-  for _, k in ipairs({ id - 1, id + 1 }) do
-    c = changes[k]
-    if c and ovr == c.from and not c.done then return c end
-  end
-  return nil
-end
-while rec > 0 do
-  local id = players:GetRecordFieldValue(rec, "playerid")
-  local c = find(id, players:GetRecordFieldValue(rec, "overallrating"))
-  if c then
-    c.done = true
-    local keeper = players:GetRecordFieldValue(rec, "preferredposition1") == 0
-    for _, f in ipairs(keeper and KEEPER or OUTFIELD) do
-      local v = players:GetRecordFieldValue(rec, f)
-      if v then players:SetRecordFieldValue(rec, f, clamp(v + c.delta)) end
-    end
+for _, c in pairs(changes) do
+  wanted = wanted + 1
+  if c.rec then
+    local rec = c.rec
     local ovr = players:GetRecordFieldValue(rec, "overallrating")
     local target = clamp(ovr + c.delta)
-    players:SetRecordFieldValue(rec, "overallrating", target)
+    if c.delta ~= 0 then
+      local keeper = players:GetRecordFieldValue(rec, "preferredposition1") == 0
+      for _, f in ipairs(keeper and KEEPER or OUTFIELD) do
+        local v = players:GetRecordFieldValue(rec, f)
+        if v then players:SetRecordFieldValue(rec, f, clamp(v + c.delta)) end
+      end
+      players:SetRecordFieldValue(rec, "overallrating", target)
+    end
     local pot = players:GetRecordFieldValue(rec, "potential")
-    if pot < target then players:SetRecordFieldValue(rec, "potential", target) end
-    log(string.format("%s (%d): %d -> %d", c.name, id, ovr, target))
+    local newpot = clamp(pot + c.pot)
+    if newpot < target then newpot = target end
+    if newpot ~= pot then players:SetRecordFieldValue(rec, "potential", newpot) end
+    local note = ""
+    if c.pos >= 0 then
+      -- Put the new position on top and keep the rest of his list in order: if it was already listed it just moves
+      -- up; if not, the others shift down one (only a full list of four loses its last entry).
+      local F = { "preferredposition1", "preferredposition2", "preferredposition3", "preferredposition4" }
+      local old, list = {}, { c.pos }
+      for i, f in ipairs(F) do old[i] = players:GetRecordFieldValue(rec, f) end
+      if old[1] ~= c.pos then
+        for i = 1, 4 do
+          local v = old[i]
+          if v ~= nil and v >= 0 and v ~= c.pos and #list < 4 then list[#list + 1] = v end
+        end
+        for i, f in ipairs(F) do
+          local v = list[i] or -1
+          if v ~= old[i] then players:SetRecordFieldValue(rec, f, v) end
+        end
+        local function str(t) local o = {} for i = 1, 4 do if t[i] ~= nil and t[i] >= 0 then o[#o + 1] = tostring(t[i]) end end return table.concat(o, "/") end
+        note = string.format(", positions %s -> %s", str(old), str(list))
+      end
+    end
+    log(string.format("%s (%d): %d -> %d, potential %d -> %d%s", c.name, c.id, ovr, target, pot, newpot, note))
     done = done + 1
   end
-  rec = players:GetNextValidRecord()
 end
-log(string.format("Rating adjustments: %d of %d players changed", done, wanted))
+log(string.format("Rating changes: %d of %d players changed", done, wanted))
 for id, c in pairs(changes) do
-  if not c.done then log(string.format("Not found (or overall no longer %d): %s (%d)", c.from, c.name, id)) end
+  if not c.rec then log(string.format("Not found (or overall no longer %d): %s (%d)", c.from, c.name, id)) end
 end
 `
 }
+
+/** A Live Editor Lua script that makes the chosen moves with the given terms (TransferPlayer / LoanPlayer). */
+export function transferLua(moves: { s: TransferSuggestion; d: Dest; t: Contract }[], when: string, adj: Map<number, number> = new Map()): string {
+  const after = (p: Player) => p.ovr + (adj.get(p.id) ?? 0)
+  const rows = moves.map(({ s, d, t }) => `  [${s.p.id}] = { name = ${JSON.stringify(s.p.name)}, from = ${s.p.ovr}, after = ${after(s.p)}, club = ${s.from.id}, clubname = ${JSON.stringify(s.from.name)}, to = ${d.to.id}, toname = ${JSON.stringify(d.to.name)}, loan = ${t.loan}, fee = ${Math.round(t.fee)}, wage = ${Math.round(t.wage)}, months = ${t.months} },`).join('\n')
+  return `-- FC Manager Companion: transfers (${when})
+-- Run in Live Editor with your career loaded: Lua Engine -> paste -> Execute. Back up your save first.
+-- Moves go through straight away, even with the window shut. Edit the terms below if you like:
+--   fee = transfer fee, wage = weekly wage (only used when the buying club is yours), months = contract length,
+--   loan = true makes it a loan for "months" instead of a transfer.
+-- A player is skipped if he's no longer at the club he was at when this was made.
+local moves = {
+${rows}
+}
+${LUA_FIND}
+
+if TransferPlayer == nil then log("This Live Editor has no TransferPlayer function; nothing was moved.") return end
+scan(moves)
+local done, wanted = 0, 0
+for _, m in pairs(moves) do
+  wanted = wanted + 1
+  if not m.rec then
+    log(string.format("Not found (or overall no longer %d or %d): %s", m.from, m.after, m.name))
+  else
+    local club = GetTeamIdFromPlayerId(m.id)
+    if club ~= m.club then
+      log(string.format("Skipped %s: now at team %d, not %s", m.name, club, m.clubname))
+    else
+      if IsPlayerPresigned and IsPlayerPresigned(m.id) then DeletePresignedContract(m.id) end
+      if IsPlayerLoanedOut and IsPlayerLoanedOut(m.id) then TerminateLoan(m.id) end
+      if RemovePlayerFromLists then RemovePlayerFromLists(m.id) end
+      if m.loan then
+        LoanPlayer(m.id, m.to, m.months, -1, m.club)
+        log(string.format("%s: loaned %s -> %s for %d months", m.name, m.clubname, m.toname, m.months))
+      else
+        TransferPlayer(m.id, m.to, m.fee, m.wage, m.months, m.club, -1)
+        log(string.format("%s: %s -> %s, fee %d, wage %d, %d months", m.name, m.clubname, m.toname, m.fee, m.wage, m.months))
+      end
+      done = done + 1
+    end
+  end
+end
+log(string.format("Transfers: %d of %d done", done, wanted))
+`
+}
+export { money }
