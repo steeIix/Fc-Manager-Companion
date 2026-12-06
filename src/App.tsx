@@ -624,11 +624,11 @@ const R = ({ v, set }: { v: number[]; set: (v: number[]) => void }) => <><input 
 const depthCache = new WeakMap<World, Map<boolean, ReturnType<typeof depthIndex>>>(), lineupCache = new WeakMap<World, ReturnType<typeof lineupIndex>>()
 function cachedDepth(w: World, secondary: boolean) { let m = depthCache.get(w); if (!m) depthCache.set(w, m = new Map()); let d = m.get(secondary); if (!d) m.set(secondary, d = depthIndex(w, secondary)); return d }
 function cachedLineups(w: World) { let l = lineupCache.get(w); if (!l) lineupCache.set(w, l = lineupIndex(w)); return l }
-/** Up to three of a player's best honours as chips (individual awards first), with a count of the rest. */
+/** Up to three of a player's Ballon d'Or-level awards as chips, with a count of the rest. */
 function HonourChips({ id }: { id: number }) {
-  const all = useContext(HonoursCtx).get(id); if (!all?.length) return null
-  // Won honours first (individual before team, most prestigious first); at most one race he's only leading.
-  const won = all.filter(h => !h.pending).sort((a, b) => Number(b.pid != null) - Number(a.pid != null) || b.rank - a.rank)
+  // Ballon d'Or-level awards only (Ballon d'Or, Kopa, Yashin, Gerd Müller): won ones first; at most one race he's only leading.
+  const all = useContext(HonoursCtx).get(id)?.filter(h => h.pid != null && h.style === 'gold'); if (!all?.length) return null
+  const won = all.filter(h => !h.pending).sort((a, b) => b.rank - a.rank)
   const lead = all.filter(h => h.pending).sort((a, b) => b.rank - a.rank)
   const show = [...won.slice(0, 3), ...(won.length < 3 ? lead.slice(0, 1) : [])], more = all.length - show.length
   return <div className="honour-chips">{show.map((h, i) => <AwardChip key={i} h={h} />)}{more > 0 && <span className="dim small">+{more}</span>}</div>

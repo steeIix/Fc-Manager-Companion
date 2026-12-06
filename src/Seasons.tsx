@@ -310,6 +310,55 @@ export function clubHonours(e: SeasonEntry, teamId: number) {
   return { lt, me, size, finished, zone, trophies, finals, honours, comps }
 }
 
+// Team sheets use the game's position codes: 0 GK, 1–8 defence, 9–11 holding, 12–16 midfield (12 RM, 16 LM),
+// 17–19 attacking mid, 20–22 and 24–26 strikers, 23 RW, 27 LW.
+const sheetOf = (e: SeasonEntry, team: number): number[] | null => {
+  const s = e.rec.sheets ?? []; for (let i = 0; i + 11 < s.length; i += 12) if (s[i] === team) return s.slice(i + 1, i + 12)
+  return null
+}
+/** "4-2-3-1" from a team sheet: wingers join the attacking-mid band when there is one, else the forward line. */
+export function formationName(codes: number[]): string {
+  const n = (f: (c: number) => boolean) => codes.filter(f).length
+  const d = n(c => c >= 1 && c <= 8), dm = n(c => c >= 9 && c <= 11), cmC = n(c => c >= 13 && c <= 15), wideM = n(c => c === 12 || c === 16)
+  const am = n(c => c >= 17 && c <= 19), wideF = n(c => c === 23 || c === 27), st = n(c => (c >= 20 && c <= 22) || (c >= 24 && c <= 26))
+  let layers: number[]
+  if (am > 0) layers = [d, dm, cmC, am + wideM + wideF, st]
+  else if (dm === 1 && cmC === 2 && wideM === 0) layers = [d, 3, wideF + st]
+  else layers = [d, dm, cmC + wideM, wideF + st]
+  return layers.filter(x => x > 0).join('-')
+}
+const SLOT_FIT: [number[], string[][]][] = [
+  [[0], [['GK']]],
+  [[20, 21, 22, 24, 25, 26], [['ST', 'CF'], ['LW', 'RW', 'CAM']]],
+  [[23], [['RW', 'RM'], ['LW', 'LM', 'ST', 'CAM']]], [[27], [['LW', 'LM'], ['RW', 'RM', 'ST', 'CAM']]],
+  [[12], [['RM', 'RW'], ['LM', 'LW', 'CM', 'CAM']]], [[16], [['LM', 'LW'], ['RM', 'RW', 'CM', 'CAM']]],
+  [[2, 3], [['RB', 'RWB'], ['LB', 'LWB', 'CB', 'RM']]], [[7, 8], [['LB', 'LWB'], ['RB', 'RWB', 'CB', 'LM']]],
+  [[1, 4, 5, 6], [['CB'], ['CDM', 'RB', 'LB']]],
+  [[9, 10, 11], [['CDM'], ['CM', 'CB']]], [[17, 18, 19], [['CAM'], ['CM', 'LW', 'RW', 'CF', 'ST']]], [[13, 14, 15], [['CM'], ['CDM', 'CAM']]],
+]
+/**
+ * Fill the 11 slots with the players the club used there: repeatedly take the best (slot, player) pair, scoring
+ * appearances in full for a natural position and at half for a neighbouring one, so regulars land in their own
+ * positions first and a much-used player covering another spot (a midfielder at left-back) still beats a bit-part one.
+ */
+function fillSheet<R extends { pid: number; x: { apps: number } }>(codes: number[], byUse: R[], pp: (pid: number) => string, gk?: R): { code: number; r: R }[] {
+  const games = byUse[0]?.x.apps ?? 0, out: { code: number; r: R }[] = [], used = new Set<R>(), open = codes.slice()
+  const prefsOf = (code: number) => SLOT_FIT.find(([g]) => g.includes(code))?.[1] ?? [[]]
+  const gi = open.indexOf(0); if (gi >= 0 && gk) { out.push({ code: 0, r: gk }); used.add(gk); open.splice(gi, 1) }
+  while (open.length) {
+    let best: { i: number; r: R; s: number } | null = null
+    for (let i = 0; i < open.length; i++) { const prefs = prefsOf(open[i])
+      for (const r of byUse) { if (used.has(r) || r.x.apps < games / 6 || pp(r.pid) === 'GK') continue
+        const k = prefs[0].includes(pp(r.pid)) ? 1 : prefs[1]?.includes(pp(r.pid)) ? 0.5 : 0
+        if (k && (!best || r.x.apps * k > best.s)) best = { i, r, s: r.x.apps * k } } }
+    if (!best) { const r = byUse.find(x => !used.has(x) && pp(x.pid) !== 'GK'); if (!r) break; best = { i: 0, r, s: 0 } }
+    out.push({ code: open[best.i], r: best.r }); used.add(best.r); open.splice(best.i, 1)
+  }
+  // Show it like a team sheet: keeper, then each line from left to right.
+  const ORDER = [0, 8, 7, 6, 5, 4, 1, 3, 2, 11, 10, 9, 16, 15, 14, 13, 12, 19, 18, 17, 27, 22, 26, 21, 25, 20, 24, 23]
+  return out.sort((a, b) => ORDER.indexOf(a.code) - ORDER.indexOf(b.code))
+}
+
 type SquadLine = { apps: number; goals: number; assists: number; cs: number; rsum: number; rated: number; comps: string[] }
 type SquadSort = 'squad' | 'ovr' | 'apps' | 'goals' | 'assists' | 'cs' | 'avg'
 type SquadRow = { kind: 'player'; pid: number; x: SquadLine } | { kind: 'tier'; label: string; note: string }
@@ -319,7 +368,7 @@ const LINE = { GK: 0, DEF: 1, MID: 2, ATT: 3 } as Record<string, number>
  * GK → defence → midfield → attack; then the rotation players (a third of the games or more), then the rest.
  * Clicking a column sorts the whole squad by it instead.
  */
-function squadOrder(per: Map<number, SquadLine>, e: SeasonEntry, world: World, sort: SquadSort): SquadRow[] {
+function squadOrder(per: Map<number, SquadLine>, e: SeasonEntry, world: World, sort: SquadSort, teamId: number): SquadRow[] {
   const ovr = (pid: number) => e.people.get(pid)?.ovr ?? world.playerById.get(pid)?.ovr ?? 0
   const pos = (pid: number) => posGroup(e.people.get(pid)?.pos ?? world.playerById.get(pid)?.pos ?? 'CM')
   const all = [...per].map(([pid, x]) => ({ kind: 'player' as const, pid, x }))
@@ -328,11 +377,32 @@ function squadOrder(per: Map<number, SquadLine>, e: SeasonEntry, world: World, s
     return all.sort((a, b) => v(b) - v(a) || b.x.apps - a.x.apps)
   }
   const byUse = all.slice().sort((a, b) => b.x.apps - a.x.apps || ovr(b.pid) - ovr(a.pid))
-  const gk = byUse.find(r => pos(r.pid) === 'GK'), xi = [...(gk ? [gk] : []), ...byUse.filter(r => r !== gk && pos(r.pid) !== 'GK').slice(0, 10)]
-  xi.sort((a, b) => LINE[pos(a.pid)] - LINE[pos(b.pid)] || b.x.apps - a.x.apps)
+  const pp = (pid: number) => e.people.get(pid)?.pos ?? world.playerById.get(pid)?.pos ?? 'CM'
+  const gkTop = byUse.find(r => pos(r.pid) === 'GK')
+  let xi: typeof byUse, shapeLabel: string, how: string
+  const sheet = sheetOf(e, teamId)
+  if (sheet) {
+    // The club's own formation (its saved team sheet), each slot filled by the most-used player who plays there.
+    const slots = fillSheet(sheet, byUse, pp, gkTop)
+    xi = slots.map(x => x.r); shapeLabel = formationName(sheet); how = "the club's formation, each position filled by its most-used player"
+    const order = new Map(slots.map((x, i) => [x.r, i])); xi.sort((a, b) => order.get(a)! - order.get(b)!)
+  } else {
+    // No team sheet stored (older saves): the common shape whose lines hold the most-used players, with a forward.
+    const line = (g: string) => byUse.filter(r => r !== gkTop && pos(r.pid) === g)
+    const D = line('DEF'), M = line('MID'), A = line('ATT')
+    const sum = (l: typeof byUse, n: number) => l.slice(0, n).reduce((t, r) => t + r.x.apps, 0)
+    const shapes: [number, number, number][] = [[4, 3, 3], [4, 4, 2], [4, 5, 1], [3, 5, 2], [3, 4, 3], [5, 3, 2], [5, 4, 1], [4, 2, 4]]
+    const fits = shapes.filter(([d, m, a]) => D.length >= d && M.length >= m && A.length >= a)
+    const shape = (fits.length ? fits : shapes).reduce((best, f) => sum(D, f[0]) + sum(M, f[1]) + sum(A, f[2]) > sum(D, best[0]) + sum(M, best[1]) + sum(A, best[2]) ? f : best)
+    xi = [...(gkTop ? [gkTop] : []), ...D.slice(0, shape[0]), ...M.slice(0, shape[1]), ...A.slice(0, shape[2])]
+    if (xi.length < 11) xi = [...xi, ...byUse.filter(r => !xi.includes(r) && r !== gkTop).slice(0, 11 - xi.length)]
+    const SLOT: Record<string, number> = { GK: 0, LB: 1, LWB: 1, CB: 2, RB: 3, RWB: 3, CDM: 4, LM: 5, CM: 6, RM: 7, CAM: 8, LW: 9, ST: 10, CF: 10, RW: 11 }
+    xi.sort((a, b) => LINE[pos(a.pid)] - LINE[pos(b.pid)] || (SLOT[pp(a.pid)] ?? 6) - (SLOT[pp(b.pid)] ?? 6) || b.x.apps - a.x.apps)
+    shapeLabel = shape.join('-'); how = 'by appearances in the shape that fits them best (this save has no team sheet)'
+  }
   const games = byUse[0]?.x.apps ?? 0, rest = byUse.filter(r => !xi.includes(r))
   const rotation = rest.filter(r => r.x.apps >= games / 3), fringe = rest.filter(r => r.x.apps < games / 3)
-  return [{ kind: 'tier', label: 'Regular XI', note: 'most-used keeper and ten outfielders' }, ...xi,
+  return [{ kind: 'tier', label: `Regular XI · ${shapeLabel}`, note: how }, ...xi,
     ...(rotation.length ? [{ kind: 'tier' as const, label: 'Rotation', note: `a third of the games or more (${Math.ceil(games / 3)}+ apps)` }, ...rotation] : []),
     ...(fringe.length ? [{ kind: 'tier' as const, label: 'Squad & fringe', note: 'fewer appearances' }, ...fringe] : [])]
 }
@@ -354,7 +424,7 @@ export function ClubSeasonReview({ teamId, world, seasons, initial, pick }: { te
   for (const r of rows) { const x = per.get(r.pid) ?? per.set(r.pid, { apps: 0, goals: 0, assists: 0, cs: 0, rsum: 0, rated: 0, comps: [] }).get(r.pid)!
     x.apps += r.apps; x.goals += r.goals; x.assists += r.assists; x.cs += r.cs; x.rsum += r.rsum; x.rated += r.rated; if (r.goals) x.comps.push(`${comps.get(r.comp)?.name ?? '?'} ${r.goals}`) }
   const totalGoals = [...per.values()].reduce((s, x) => s + x.goals, 0)
-  const squad = squadOrder(per, e, world, sort)
+  const squad = squadOrder(per, e, world, sort, teamId)
   const inProgress = e.live && !finished
   return <div className="review">
     {mine.length > 1 && <div className="season-chips small">{mine.map(s => <button key={s.key} className={s === e ? 'on' : ''} onClick={() => setKey(s.key)}>{s.key}</button>)}</div>}

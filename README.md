@@ -411,10 +411,24 @@ Pinned clubs are outlined in gold. The cards sit in a dock at the bottom of the 
 - **Club season review:** the club's trophies, lost finals and its players' and manager's awards.
 - **Club history:** trophies and awards as chips.
 - **Player card:** a new "Honours in this career" section, season by season.
-- **Player search:** up to three chips under each name (won honours first, at most one race he's leading).
+- **Player search:** up to three chips under each name, Ballon d'Or-level awards only (Ballon d'Or, Kopa, Yashin, Gerd Müller; won ones first, at most one race he's leading).
 
 ## Compact awards, full squad table (v49)
 
 - **Award blocks:** now one-line badges (icon, award, player, stat) in the same colours (black and gold, UEFA navy, club colour, gold plate, silver).
 - **Club season review:** two labelled rows: Trophies (titles, cups, lost finals, Club of the Year), then Awards (players' and the manager's individual awards).
 - **Squad stats table:** shows the whole squad without an inner scroll box.
+
+## A real Regular XI (v53)
+
+The season review's Regular XI is now a proper team:
+- **Keeper:** the one with the most games.
+- **Formation:** whichever of 4-3-3, 4-4-2, 4-5-1, 3-5-2, 3-4-3, 5-3-2, 5-4-1 or 4-2-4 holds the most-used players in their lines (defence, midfield, attack). Each line is filled by appearances, and there's always at least one forward.
+- **Layout:** each line reads left to right (LB, CB, CB, RB; CDM, CM, CAM; LW, ST, RW), and the formation shows in the header, e.g. "Regular XI · 4-3-3".
+
+## Regular XI from the club's own formation (v54)
+
+Each club's saved team sheet (the 11 position codes in `teamplayerlinks.position`) is kept in the season record (`SeasonRec.sheets`).
+- **Shape:** the Regular XI uses that formation, named the usual way by `formationName`: wide players join the attacking-midfield band when there is one ("4-2-3-1"), otherwise the forward line ("4-3-3").
+- **Who plays where:** slots are filled by repeatedly taking the best (slot, player) pair. Appearances count in full at a natural position and at half at a neighbouring one, so regulars land in their own positions and a much-used player covering another spot (Dorgu at left-back) beats a bit-part specialist.
+- **Older records:** seasons stored before v54 have no team sheet and fall back to the best-fitting common shape. Re-read saved files to add the sheets.

@@ -2,7 +2,7 @@
 import type { World } from './model'
 import { packCups, type PackedCup } from './fc27comps'
 import type { Competition } from './fc27stats'
-import { seasonLabel } from './model'
+import { seasonLabel, POS } from './model'
 
 export interface Final { comp: number; winner: number; runnerUp: number; score: string }
 /** What a season keeps. stats is flat, 11 numbers per row: player, team, comp, apps, goals, assists, cs, yellows, reds, rating sum ×10, rated matches. */
@@ -15,6 +15,8 @@ export interface SeasonRec {
   pastManagers?: [number, string, number?][]
   /** Cups and European competitions: stages, tables and ties (FC 27 saves from v39 on). */
   cups?: PackedCup[]
+  /** Each club's saved team sheet at the save's date: [team, then the 11 position codes of its starting XI], flattened. */
+  sheets?: number[]
 }
 export interface SRow { pid: number; team: number; comp: number; apps: number; goals: number; assists: number; cs: number; yellows: number; reds: number; rsum: number; rated: number }
 export interface TableRow { team: number; pos: number; w: number; d: number; l: number; gf: number; ga: number; pts: number; p: number }
@@ -36,7 +38,14 @@ export function recFromWorld(w: World): SeasonRec {
     league: l.id, name: l.name, live: w.leagueLive?.get(l.id),
     rows: l.teams.slice().sort((a, b) => (a.tablePos || 99) - (b.tablePos || 99)).flatMap(t => [t.id, t.w, t.d, t.l, t.gf, t.ga, t.points]),
   }))
-  return { key: seasonKeyOf(w), asOf: w.career.asOf.getTime(), comps: [...w.competitions.values()], stats, tables, finals: w.finals ?? [], managers: [...(w.managers ?? new Map()).entries()].map(([t, n]) => [t, n, w.managerSince?.get(t)] as [number, string, number?]), cups: packCups(w.cups ?? []) }
+  // Team sheets (the formation each club lines up in), for clubs with player stats.
+  const statTeams = new Set<number>(); for (let i = 1; i < stats.length; i += 11) statTeams.add(stats[i])
+  const sheets: number[] = []
+  for (const t of w.teams) if (statTeams.has(t.id)) {
+    const codes = t.players.map(p => POS.indexOf(p.squadPos)).filter(c => c >= 0 && c < 28)
+    if (codes.length === 11) sheets.push(t.id, ...codes.sort((a, b) => a - b))
+  }
+  return { key: seasonKeyOf(w), asOf: w.career.asOf.getTime(), comps: [...w.competitions.values()], stats, tables, sheets, finals: w.finals ?? [], managers: [...(w.managers ?? new Map()).entries()].map(([t, n]) => [t, n, w.managerSince?.get(t)] as [number, string, number?]), cups: packCups(w.cups ?? []) }
 }
 
 export function rowsOf(rec: SeasonRec): SRow[] {
