@@ -440,3 +440,18 @@ League tables now come first from each league's League_Stage group in the compet
 The old reader could miss a whole league. In a March 2028 save it missed LaLiga, Ligue 1, the Belgian Pro League and the Austrian Bundesliga, so Real Madrid's season review said "No league table". The structure tables match the game exactly.
 
 One gap remains: a few leagues have no standings in the save mid-season (the Eredivisie in that save, the Bundesliga in a January 2032 one). The game only keeps a match count and positions in the database for those, so the app can't build their table until the save holds it.
+
+## Ballon d'Or v2 (v56)
+
+- **Champions League counts more.** UCL goals and assists ×1.5 in the performance score (Europa League ×0.75, Conference League ×0.45). UCL top scorer +20 and best player (best average, at least half the most games) +15.
+- **Less striker bias.**
+  - Goals are worth 1.5 (was 2) and assists 1.25 (was 1.5).
+  - The rating bonus is 35 × (avg − 6.8) × league strength (was 20).
+  - Defenders now earn 0.6 per weighted clean sheet; keepers keep 1.5.
+  - Golden Boot is 35 × strength (was 45) and most assists 30 (was 40).
+  - New: League Player of the Season 35 × strength, which midfielders and defenders can win.
+- **Cups count, for key players.** Each cup win adds a bonus by prestige, times the key-player factor in that cup (`CUP_BONUS`, `cupBonus` in `src/season.ts`):
+  - Domestic cups are also scaled by the league's strength: major cup 12 (FA Cup, Copa del Rey, Coppa Italia, DFB-Pokal…), league cup 6 (Carabao…), EFL Trophy 2, super cups 3.
+  - European: Europa League 18, Conference League 10, UEFA Super Cup 5.
+  - So the FA Cup is worth twice the Carabao Cup, and a Copa del Rey (×0.85) a little less than an FA Cup.
+- **Unchanged:** the Champions League (35), league title (25 × strength) and World Cup/Euro (25) bonuses still use the key-player factor.

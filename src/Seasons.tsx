@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { posGroup, fmtDate, type Player, type World } from './model'
 import { allSnapshots, keyOf } from './snapshots'
-import { avgOf, computeAwards, creditTournaments, BALLON, LEAGUE_STRENGTH, leagueWeight, isCalendarLeague, calendarYear, recFromWorld, rowsOf, seasonKeyOf, shownAvg, tableOf, zoneOf, ZONE_LABEL, type Person, type Ranked, type SeasonAwards, type SeasonRec, type TeamRanked, type Zone, type CupAwards } from './season'
+import { avgOf, computeAwards, creditTournaments, BALLON, CUP_BONUS, LEAGUE_STRENGTH, leagueWeight, isCalendarLeague, calendarYear, recFromWorld, rowsOf, seasonKeyOf, shownAvg, tableOf, zoneOf, ZONE_LABEL, type Person, type Ranked, type SeasonAwards, type SeasonRec, type TeamRanked, type Zone, type CupAwards } from './season'
 import { Logo } from './Logo'
 import { unpackCups, played, type Cup } from './fc27comps'
 import { seasonHonours, AwardBadge, AwardChip } from './Honours'
@@ -218,12 +218,14 @@ function Ballon({ e, world, pick }: { e: SeasonEntry; world: World; pick: (pid: 
     <section className="ballon-list"><span className="arch-kicker">{e.key}</span><h2>Ballon d'Or {e.live && !done(e) ? '· the race' : ''}</h2>
       {pending && <p className="gold-note">The Champions League final isn't in this save yet, so its +{BALLON.ucl} isn't awarded. A save from after the final will add it.</p>}
       <details className="gold-how"><summary>How it's scored</summary>
-        <p>Based on the KIARIKA Career Mode Overhaul bonuses, made stricter so individual seasons in big leagues count most. League bonuses are multiplied by the league's strength and reputation:</p>
+        <p>Based on the KIARIKA Career Mode Overhaul bonuses, reworked so individual seasons in big leagues count most, the Champions League stands out, and trophies count when he was key to winning them. League bonuses are multiplied by the league's strength and reputation:</p>
         <p className="strength">{LEAGUE_STRENGTH.map(([, w, label]) => <span key={label}><b>×{w}</b> {label}</span>)}<span><b>×0.22</b> other top flights</span></p>
         <ul>
-          <li><b>Golden Boot</b> {BALLON.boot} × strength (runner-up gets a quarter) · <b>most assists</b> {BALLON.playmaker} × strength (runner-up a quarter)</li>
-          <li><b>Team trophies</b> only count in full for key players: <b>league title</b> {BALLON.title} × strength, <b>Champions League</b> {BALLON.ucl}, <b>World Cup or Euro</b> {BALLON.intl}, each × his key-player factor. That factor is his share of the team's games in that competition (75%+ counts in full) times his impact: the best of his average rating (7.6+ = full), his share of the team's goals and assists (35%+ = full) or, for keepers, clean sheets (in 40% of games = full).</li>
-          <li><b>Performance</b>: 2 per goal and 1.5 per assist, weighted by competition (league strength; Champions League ×1, Europa League ×0.6, Conference League ×0.4, domestic cups half the league, World Cup/Euro ×1), plus 20 × (average rating − 6.8) × league strength, and 1.5 per clean sheet for keepers.</li>
+          <li><b>League awards</b> × strength: Golden Boot {BALLON.boot}, Player of the Season {BALLON.pots}, most assists {BALLON.playmaker}. A runner-up gets a quarter.</li>
+          <li><b>Champions League</b>: winner {BALLON.ucl} × key-player factor, top scorer +{BALLON.uclBoot}, best player +{BALLON.uclBest}.</li>
+          <li><b>Trophies</b> × key-player factor: league title {BALLON.title} × strength. Domestic cups × the league's strength: major cup (FA Cup, Copa del Rey…) {CUP_BONUS.majorCup}, league cup (Carabao…) {CUP_BONUS.leagueCup}, super cups {CUP_BONUS.superCup}. Europa League {CUP_BONUS.uel}, Conference League {CUP_BONUS.uecl}, UEFA Super Cup {CUP_BONUS.uefaSuper}. World Cup or Euro {BALLON.intl}.</li>
+          <li><b>Key-player factor</b>: his share of the team's games in that competition (75%+ counts in full) times his impact, the best of: average rating (7.6+ = full), share of the team's goals and assists (35%+ = full), or for keepers clean sheets (in 40% of games = full).</li>
+          <li><b>Performance</b>: {BALLON.goal} per goal and {BALLON.assist} per assist, weighted by competition (league strength; Champions League ×1.5, Europa League ×0.75, Conference League ×0.45, domestic cups half the league, World Cup/Euro ×1), plus {BALLON.rating} × (average rating − 6.8) × league strength, and clean sheets: {BALLON.gkCs} each for keepers, {BALLON.defCs} for defenders.</li>
           <li>All competitions, club and country; at least 10 appearances.</li>
         </ul></details>
       <ol className="ballon">{a.ballon.slice(0, 30).map((b, i) => { const ppl = e.people.get(b.pid)
