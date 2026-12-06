@@ -568,3 +568,21 @@ Tick "Add to script" to include a move and edit its fee, wage, length or loan. `
 - Superstars and outgrown stars need at least one five-star club. The list is topped up to three with 4½-star clubs of 8+ international prestige, marked.
 - Prospects step up only to 4½-star clubs with 7+ prestige.
 - No club is the first choice more than twice; the next option moves up.
+
+## Sim desk: superstars only, the 90 line, underrated regulars (v62)
+
+**Transfers: superstars only.** The prospect kinds are gone; the game handles lower-rated players.
+- **Superstar:** up to 10.
+- **Outgrown:** up to 6. Now 85+ at any age, and also any player 8+ above his XI at a club that isn't five-star, however well they did (Nico Paz at Como).
+- **Swap:** up to 3. The star now has to be 86+.
+- **Per club:** at most two players leave any one club. The first choice is always a five-star club.
+
+**Position fit.** A neighbouring job (CAM ↔ CM, CM ↔ CDM) costs 1. Another listed position costs 1.5 and is now allowed for stars too.
+
+**The 90 line (rating changes).**
+- **Holding 90+:** needs +0.5 sd against players rated around him. Otherwise he drops to 89, to 88 below −0.5 sd, or to 90 with a Ballon d'Or-level award. A drop is at most 6 in one go.
+- **Reaching 90:** needs +1 sd. 91 needs +1.5, and anything higher needs +2. Awards count half.
+- **Potential:** unchanged for anyone 86+.
+- **Default ticks:** these 90-line drops are ticked by default, along with the rises. On the Chelsea 2027/28 save that takes the number of 90+ players from 19 to about 15.
+
+**Underrated.** A regular at a big club gets the "Underrated" tag if he plays 25+ games at +1 sd or better and is rated 76+. A big club here means 4½+ stars and 7+ international prestige. These players rank ×1.4 (Samuel Lino, Foden).

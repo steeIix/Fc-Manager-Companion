@@ -165,7 +165,7 @@ function Transfers({ list, adj, pick, openClub, when }: { list: TransferSuggesti
 
 type Plan = { up: RatingSuggestion[]; down: RatingSuggestion[]; positions: RatingSuggestion[] }
 interface RateState { key: string; on: Set<number>; posOn: Set<number>; delta: Map<number, number>; pot: Map<number, number> }
-const defaultRate = (key: string, plan: Plan): RateState => ({ key, on: new Set(plan.up.map(x => x.p.id)), posOn: new Set([...plan.up, ...plan.down, ...plan.positions].filter(x => x.newPos).map(x => x.p.id)), delta: new Map(), pot: new Map() })
+const defaultRate = (key: string, plan: Plan): RateState => ({ key, on: new Set([...plan.up, ...plan.down.filter(x => x.line90)].map(x => x.p.id)), posOn: new Set([...plan.up, ...plan.down, ...plan.positions].filter(x => x.newPos).map(x => x.p.id)), delta: new Map(), pot: new Map() })
 
 function Ratings({ plan, rate, setRate, pick, when }: { plan: Plan; rate: RateState; setRate: (r: RateState) => void; pick: (p: Player) => void; when: string }) {
   const all = [...plan.up, ...plan.down, ...plan.positions]
@@ -185,7 +185,8 @@ function Ratings({ plan, rate, setRate, pick, when }: { plan: Plan; rate: RateSt
     <div className="sd-rate-main">
       <input type="checkbox" checked={on.has(x.p.id)} onChange={() => toggle(x.p.id)} aria-label={`Include ${x.p.name}`} />
       <button className="sd-name" onClick={() => pick(x.p)}>{x.p.name}</button><Pos p={x.p.pos} />
-      {x.tag !== 'award' && <span className={'sd-tag ' + x.tag}>{x.tag === 'star' ? 'Star' : 'Prospect'}</span>}
+      {x.tag !== 'award' && <span className={'sd-tag ' + x.tag}>{x.tag === 'star' ? 'Star' : x.tag === 'young' ? 'Prospect' : 'Underrated'}</span>}
+      {x.line90 && <span className="sd-tag line90" title={x.reasons.find(r => /90/.test(r))}>90 line</span>}
       {x.award && <span className="sd-tag award" title={x.award.join(', ')}>{x.award.length > 1 ? `${x.award.length} awards` : x.award[0].replace(/\s*\(.*\)$/, '')}</span>}
       <span className="dim small">{x.p.team} · {x.p.age} · POT {x.p.pot}</span>
       {x.newPos && <label className="sd-check sd-poschg" title={`Plays ${x.newPos} in his club's XI`}><input type="checkbox" checked={posOn.has(x.p.id)} onChange={() => togglePos(x.p.id)} /> {x.p.pos} → <b>{x.newPos}</b></label>}
@@ -219,29 +220,30 @@ function How() {
       <li>A season counts as finished once its leagues have played every game and the Champions League final is done, or once a later season is stored. A mid-season save keeps showing last season until you load a save from after the final.</li>
       <li>Club context (where a team finished, points per game) comes from that season's final tables.</li></ul>
     <h3>Rating changes</h3>
-    <ul><li>Only superstars (84+) and young players with high potential (23 or under with 82+ potential, or 21 and under already 78+), plus any 78+ player who won an individual award.</li>
+    <ul><li>Superstars (84+), young players with high potential (23 or under with 82+ potential, or 21 and under already 78+), underrated regulars at big clubs (4½+ stars, 7+ European prestige; 76+, 25+ games, +1 sd or better), and any 78+ player who won an individual award.</li>
+      <li><b>The 90 line:</b> 90+ is for clearly elite seasons. A 90+ player needs +0.5 sd against players rated around him to keep his rating; otherwise he drops to 89 (88 if he's below −0.5 sd), or to 90 if he won a Ballon d'Or-level award, at most 6 in one go, potential unchanged. These are ticked by default. Reaching 90 needs +1 sd, 91 needs +1.5, higher needs +2 (awards count half).</li>
+      <li>Potential is never changed for players 86+.</li>
       <li>Suggested change ≈ 2.5 × the season score, down to −6. Rises are capped by how high he already is: +2 at 90+, +3 at 87–89, +4 at 84–86, +6 below. Players 32+ rise a point less.</li>
       <li>Individual awards add up to +3: Ballon d'Or +3; Kopa, Yashin and Gerd Müller +2; Ballon d'Or 2nd/3rd +1.5; league awards (Player of the Season, Golden Boot, Young Player, Playmaker, Golden Glove) +0.75 to +1.5 scaled by league strength; Champions League awards +0.75 to +2 (Europa and Conference less). Awards still being decided count half.</li>
-      <li>Young players' potential moves with their overall: up about ¾ of the rise, or down one more than the drop when they aren't delivering.</li>
+      <li>Prospects below 86: potential moves with their overall, up about ¾ of the rise, or down one more than the drop when they aren't delivering.</li>
       <li>Position: if he's been a regular (20+ games) and his club's XI plays him somewhere else (a winger at ST, a CM at CDM), the change of preferred position is offered too. Side-for-side equivalents (RM/RW, RB/RWB, CF/ST) don't count.</li>
       <li>Up to 20 rises (at most six defenders or keepers), 20 drops and 12 position-only fixes. Ranked on the strength of the case (season score plus half the award points), with superstars ×1.5 and prospects ×1.3 or more ahead of other award winners.</li></ul>
-    <h3>Transfer ideas: who</h3>
+    <h3>Transfer ideas: who (superstars only)</h3>
     <ul><li><b>Superstar · time for a new challenge:</b> 86+, aged 26–31, 2½+ years at a club in a European league that hasn't won the Champions League in the seasons stored here (the app can't see further back), and producing at least close to his rating.</li>
-      <li><b>Outgrown his club:</b> 85+ (83+ if 23 or under), producing, at a club that can't realistically win.</li>
-      <li><b>Prospect · ready to step up:</b> 22 or under, 86+ potential, 74+ now, clearly producing (20+ games).</li>
-      <li><b>Prospect · needs minutes:</b> 21 or under, 85+ potential at a big club, in under a third of its games. Loan clubs only.</li>
-      <li><b>Not producing · swap:</b> an 84+ starter at a big club well below his rating, plus a producing player who plays the same job to replace him.</li></ul>
+      <li><b>Outgrown his club:</b> 85+, producing, at a club that can't realistically win, or 8+ above his XI's average at a club that isn't five-star, however well they did (a Nico Paz at Como).</li>
+      <li><b>Not producing · swap:</b> an 86+ starter at a big club well below his rating, plus a producing player who plays the same job to replace him.</li>
+      <li>Prospects are left to the game. Up to 18 in all (10 superstars, 6 outgrown, 3 swaps), one per player, at most two leaving any one club.</li></ul>
     <h3>Transfer ideas: where (up to three clubs each)</h3>
-    <ul><li><b>Pool:</b> superstars and "outgrown" stars to five-star clubs (topped up to three with 4½-star clubs of high European prestige, marked as such, when fewer than three fit); prospects to big-name clubs (4½+ stars, top European prestige) well above their own; loans and resets to clubs in a decent league around their level.</li>
-      <li><b>Position fit:</b> he replaces a starter in the job he actually plays (a right winger replaces the right winger, not the No. 10). Prospects can be offered one of their other listed positions, at a cost.</li>
+    <ul><li><b>Pool:</b> five-star clubs (topped up to three with 4½-star clubs of high European prestige, marked as such, when fewer than three fit; the first choice is always five-star). Swaps: a club in a decent league where he'd be one of the best.</li>
+      <li><b>Position fit:</b> he replaces a starter in the job he actually plays (a right winger replaces the right winger, not the No. 10). A neighbouring job (a No. 10 as a No. 8) costs 1, one of his other listed positions 1.5.</li>
       <li><b>Form, not just overall:</b> every player is rated as he's playing, his overall plus 2.5 × his season score (±5), so an 84 having a great season counts as more. Players with a ticked rating change count at the new rating instead. The upgrade has to be real: +2 for superstars and resets, +3 for "outgrown".</li>
       <li><b>Need:</b> a weak spot in their XI (the starter below the team's level), and how far they were from winning: finished 2nd or lower, out before the Champions League semi-finals. A club that won the league, reached the Champions League final and has the starter in form gets a big penalty (bigger than any Champions League pull): no pressing need.</li>
       <li><b>Cover:</b> if they already have someone on the bench in that role playing as well as the starter, he's the one to beat, and it's a penalty.</li>
       <li><b>Compatriots:</b> a bonus for each player of his nationality in the squad (up to three), more if they're international teammates.</li>
       <li><b>Rivals:</b> classic rivalries (Real–Barça, City–United, Arsenal–Spurs, Inter–Milan, Celtic–Rangers and so on) are never suggested; a direct top-four rival in the same league is a penalty.</li>
       <li><b>League:</b> a bonus for a new league after four or more years at his club; a small penalty for staying in the same league after five.</li>
-      <li><b>Ambition:</b> for superstars, how far the club went in the Champions League and whether it won the league. For "outgrown", how much bigger the club is. For prospects, league strength and an ageing starter.</li>
-      <li>Up to 18 in all (5 superstars, 4 outgrown, 4 step-ups, 3 loans, 3 swaps), one per player; no club is the first choice more than twice (the next option moves up).</li></ul>
+      <li><b>Ambition:</b> for superstars, how far the club went in the Champions League and whether it won the league. For "outgrown", how much bigger the club is.</li>
+      <li>No club is the first choice more than twice (the next option moves up).</li></ul>
     <h3>Suggested terms</h3>
     <ul><li>Fee: his estimated value, ×0.7 with a year or less left on his deal, ×1.15 with three or more, plus 10% for 86+.</li>
       <li>Wage per week: from his rating and the buying league's strength (never below 1.2× his current wage, where the save has it).</li>
