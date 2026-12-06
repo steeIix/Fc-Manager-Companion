@@ -396,3 +396,25 @@ On **Cups & Europe**, clicking any club (in a bracket tie, an earlier-round tie 
 - **People:** the manager, plus top scorer, creator, best-rated regular and keeper, all from that competition's stats only.
 
 Pinned clubs are outlined in gold. The cards sit in a dock at the bottom of the screen that stays put while you scroll the bracket; it can be hidden or cleared, and several cards can be pinned side by side. In league tables the same key players come from that league (`keyPicks` in `src/Seasons.tsx`).
+
+## Honours everywhere (v48)
+
+`src/Honours.tsx` turns every season's awards and trophies into one list of honours (`seasonHonours`) and indexes them per player (`honoursByPlayer`). A player gets his individual awards, plus team trophies when he appeared in that competition for that club. All of them use the same styled block (`AwardBadge`) or chip (`AwardChip`):
+- **Black and gold:** Ballon d'Or, Kopa, Yashin, Gerd Müller, Coach and Club of the Year.
+- **UEFA navy:** European awards and European trophies.
+- **Club colours:** league awards (Player of the Season, Golden Boot, Playmaker, Golden Glove, Young Player).
+- **Gold plate:** league titles and cup wins. **Silver:** lost finals.
+
+**In line, not yet awarded:** while a season is unfinished, the current leader of a race shows dashed and dimmed, labelled "In line · …" with "#1, not yet awarded". When the season (or the European final) is done, it turns into the full block.
+
+**Where they appear**
+- **Club season review:** the club's trophies, lost finals and its players' and manager's awards.
+- **Club history:** trophies and awards as chips.
+- **Player card:** a new "Honours in this career" section, season by season.
+- **Player search:** up to three chips under each name (won honours first, at most one race he's leading).
+
+## Compact awards, full squad table (v49)
+
+- **Award blocks:** now one-line badges (icon, award, player, stat) in the same colours (black and gold, UEFA navy, club colour, gold plate, silver).
+- **Club season review:** two labelled rows: Trophies (titles, cups, lost finals, Club of the Year), then Awards (players' and the manager's individual awards).
+- **Squad stats table:** shows the whole squad without an inner scroll box.

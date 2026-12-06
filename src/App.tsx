@@ -7,6 +7,7 @@ import { Market } from './Market'
 import { Rankings } from './Rankings'
 import { Seasons, useSeasons, ClubSeasonReview, ClubHistory } from './Seasons'
 import { Cups } from './Cups'
+import { HonoursCtx, HonoursProvider, AwardBadge, AwardChip, type Honour } from './Honours'
 import { seasonKeyOf, editionOf } from './season'
 import { buildInWorker } from './loader'
 import { keepOnePerSeason, keyOf } from './snapshots'
@@ -258,7 +259,7 @@ export default function App() {
   </div>
 
   const c = world.career
-  return (<PrevCtx.Provider value={prev}><RenameCtx.Provider value={rename}>
+  return (<HonoursProvider world={world} gameId={game?.id}><PrevCtx.Provider value={prev}><RenameCtx.Provider value={rename}>
     <TargetContext.Provider value={{ ids: game?.shortlist ?? [], toggle }}><div className="shell">
       <aside className="rail">
         <div className="brand"><small style={{ marginTop: 0, marginBottom: 6 }}>FC Companion · <span className="gbadge">FC {world.version}</span></small>{c.mode === 'player' ? 'Player Desk' : 'Manager Desk'}<small>{fileName}</small></div>
@@ -298,7 +299,7 @@ export default function App() {
         {view.kind === 'my' && c.club && <MyClub game={game} onGameChange={setGame} world={world} open={() => setView({ kind: 'club', id: c.club!.id })} pick={setSel} />}
       </main>
       {sel && <PlayerModal gameId={game?.id ?? 'legacy'} refresh={snapTick} p={sel} world={world} close={() => setSel(null)} openClub={id => { setSel(null); setView({ kind: 'club', id }) }} />}
-    </div></TargetContext.Provider></RenameCtx.Provider></PrevCtx.Provider>
+    </div></TargetContext.Provider></RenameCtx.Provider></PrevCtx.Provider></HonoursProvider>
   )
 }
 
@@ -623,6 +624,16 @@ const R = ({ v, set }: { v: number[]; set: (v: number[]) => void }) => <><input 
 const depthCache = new WeakMap<World, Map<boolean, ReturnType<typeof depthIndex>>>(), lineupCache = new WeakMap<World, ReturnType<typeof lineupIndex>>()
 function cachedDepth(w: World, secondary: boolean) { let m = depthCache.get(w); if (!m) depthCache.set(w, m = new Map()); let d = m.get(secondary); if (!d) m.set(secondary, d = depthIndex(w, secondary)); return d }
 function cachedLineups(w: World) { let l = lineupCache.get(w); if (!l) lineupCache.set(w, l = lineupIndex(w)); return l }
+/** Up to three of a player's best honours as chips (individual awards first), with a count of the rest. */
+function HonourChips({ id }: { id: number }) {
+  const all = useContext(HonoursCtx).get(id); if (!all?.length) return null
+  // Won honours first (individual before team, most prestigious first); at most one race he's only leading.
+  const won = all.filter(h => !h.pending).sort((a, b) => Number(b.pid != null) - Number(a.pid != null) || b.rank - a.rank)
+  const lead = all.filter(h => h.pending).sort((a, b) => b.rank - a.rank)
+  const show = [...won.slice(0, 3), ...(won.length < 3 ? lead.slice(0, 1) : [])], more = all.length - show.length
+  return <div className="honour-chips">{show.map((h, i) => <AwardChip key={i} h={h} />)}{more > 0 && <span className="dim small">+{more}</span>}</div>
+}
+
 function Search({ world, pick, openClub }: { world: World; pick: (p: Player) => void; openClub: (id: number) => void }) {
   const prev = useContext(PrevCtx)
   const [role, setRole] = useState('all'), [contract, setContract] = useState(''), [foot, setFoot] = useState(''), [minGrowth, setMinGrowth] = useState(''), [minSkill, setMinSkill] = useState(''), [minWeak, setMinWeak] = useState(''), [fit, setFit] = useState(false), [notLoan, setNotLoan] = useState(false)
@@ -686,7 +697,7 @@ function Search({ world, pick, openClub }: { world: World; pick: (p: Player) => 
     {!sorted.length && <p className="sub">No players match these filters.</p>}
     <Table className="tbl"><thead><tr><th className="num">#</th><th aria-label="Shortlist"></th><Th id="name" label="Player" /><Th id="nation" label="Nation" asc /><th>Pos</th><Th id="age" label="Age" num /><Th id="team" label="Club" /><Th id="rank" label="Rank" num /><th>Class</th><th>Archetype</th><Th id="ovr" label="OVR" num /><Th id="pot" label="POT" num /><Th id="value" label="Value" num /><Th id="contractUntil" label="Contract" num />{showDepth && <><th>Starting opportunity</th><th>Players ahead at this position</th></>}</tr></thead><tbody>
       {sorted.slice(page * per, page * per + per).map((p, i) => <tr key={p.id} className="click" onClick={() => pick(p)}><td className="num dim">{page * per + i + 1}</td>
-        <td><StarButton p={p} /></td><td className="name"><span className={p.known ? '' : 'unk'}>{p.name}</span>{!p.known && <Pencil p={p} />}{p.onLoanFrom && <span className="tag loan">Loan</span>}</td><td className="nation-cell"><button className="text-btn" title={`Only ${p.nation}`} onClick={e => { e.stopPropagation(); setNat(p.nation) }}>{p.nation}</button></td><td><Pos p={p.pos} />{p.positions.length > 1 && <span className="dim" style={{ color: 'var(--ink-3)', marginLeft: 6, fontSize: 12 }}>{p.positions.slice(1).join(' ')}</span>}</td>
+        <td><StarButton p={p} /></td><td className="name"><span className={p.known ? '' : 'unk'}>{p.name}</span>{!p.known && <Pencil p={p} />}{p.onLoanFrom && <span className="tag loan">Loan</span>}<HonourChips id={p.id} /></td><td className="nation-cell"><button className="text-btn" title={`Only ${p.nation}`} onClick={e => { e.stopPropagation(); setNat(p.nation) }}>{p.nation}</button></td><td><Pos p={p.pos} />{p.positions.length > 1 && <span className="dim" style={{ color: 'var(--ink-3)', marginLeft: 6, fontSize: 12 }}>{p.positions.slice(1).join(' ')}</span>}</td>
         <td className="num">{p.age}</td><td>{p.teamId >= 0 ? <a href="#" className="with-crest" onClick={e => { e.preventDefault(); e.stopPropagation(); openClub(p.teamId) }}>{world.teamById.get(p.teamId) && <Logo team={world.teamById.get(p.teamId)!} size={18} />}{p.team}</a> : <span className="dim">Free agent</span>}</td><td className="num"><RankTag p={p} was={prev?.map.get(p.id)?.rk} /></td><td><ClassTag p={p} /></td><td className="arch-cell">{p.archetype.roleLabel ?? p.archetype.label}{p.roles[0] && <small className="sub-nation">{p.roles[0].name} {p.roles[0].level}</small>}</td>
         <td className="num"><Rating v={p.ovr} /></td><td className="num"><Rating v={p.pot} /></td><td className="num">{fmtMoney(p.value)}<Delta now={p.value} was={prev?.map.get(p.id)?.v} money /></td><td className="num">{p.contractUntil || '–'}<small className="sub-nation" title={`Joined ${p.joinedLabel}`}>{p.tenure}</small></td>{showDepth && <><td className="hierarchy-cell">{(() => { const h = opportunities.get(p.id)!; return <><b>{h.status}</b><small>{h.rank !== null ? `#${h.rank} · ${pos || p.pos} · ${h.slots ?? '?'} starting slot${h.slots === 1 ? '' : 's'}` : 'Unassigned'}<br />{h.source}</small></> })()}</td><td className="competition-cell">{(() => { const h = opportunities.get(p.id)!; return h.ahead.length ? <>{h.ahead.map(a => <button key={a.id} className="text-btn" onClick={e => { e.stopPropagation(); pick(a) }}>{a.name} · {a.ovr}<small>{a.pos}{a.pos !== (pos || p.pos) ? ' · secondary option' : ' · primary'}{inSavedXI(a) ? ` · saved: ${a.squadPos}` : ''}</small></button>)}</> : h.rank !== null ? <span className="dim">No higher-rated peers</span> : '—' })()}</td></>}
       </tr>)}
@@ -756,6 +767,7 @@ function PlayerModal({ p, world, close, openClub, gameId, refresh }: { gameId: s
 
     {p.recentRatings && <RecentRatings r={p.recentRatings} />}
     {p.seasonStats && <SeasonStats p={p} world={world} />}
+    <PlayerHonours p={p} world={world} />
     <div className="face">{Object.entries(face).map(([k, v]) => <div key={k}><b>{v}</b><span>{k}</span></div>)}</div>
     <div className="arch">
       <div className="arch-main"><span className="arch-kicker">Archetype · {GROUP_LABEL[p.archetype.group]}</span><b>{p.archetype.roleLabel ?? p.archetype.label}</b>
@@ -769,6 +781,17 @@ function PlayerModal({ p, world, close, openClub, gameId, refresh }: { gameId: s
     <Timeline id={p.id} gameId={gameId} refresh={refresh} />
     {!p.known && <p className="sub" style={{ marginTop: 16 }}>This player's name ID isn't in the bundled name pool. Player ID {p.id}. Click the pencil to set a name; it's remembered in this browser{world.career.club ? '' : ''}.</p>}
   </div></div>
+}
+
+/** Every award and trophy in this career, season by season, in the same styled blocks as the awards pages. */
+function PlayerHonours({ p, world }: { p: Player; world: World }) {
+  const all = useContext(HonoursCtx).get(p.id) ?? []
+  if (!all.length) return null
+  const bySeason = new Map<string, Honour[]>(); for (const h of all) { const l = bySeason.get(h.season); l ? l.push(h) : bySeason.set(h.season, [h]) }
+  const won = all.filter(h => !h.pending), ind = won.filter(h => h.pid != null).length, team = won.length - ind
+  return <section className="player-honours"><div className="ph-head"><span className="arch-kicker">Honours in this career</span><span className="dim small">{ind} individual award{ind === 1 ? '' : 's'} · {team} team troph{team === 1 ? 'y' : 'ies'}{all.some(h => h.pending) ? ' · dashed = leading the race now' : ''}</span></div>
+    {[...bySeason].map(([season, list]) => <div key={season} className="ph-season"><b className="ph-year">{season}</b><div className="ph-badges">{list.map((h, i) => <AwardBadge key={i} h={h} who={h.pid != null ? undefined : (world.teamById.get(h.team)?.name)} sub={h.pid != null ? <>{h.value}{world.teamById.get(h.team) ? ` · ${world.teamById.get(h.team)!.name}` : ''}</> : undefined} />)}</div></div>)}
+  </section>
 }
 
 // FC 27: this season's numbers per competition, as the game (and the Live Editor) shows them.
