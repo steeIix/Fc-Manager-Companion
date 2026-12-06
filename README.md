@@ -455,3 +455,34 @@ One gap remains: a few leagues have no standings in the save mid-season (the Ere
   - European: Europa League 18, Conference League 10, UEFA Super Cup 5.
   - So the FA Cup is worth twice the Carabao Cup, and a Copa del Rey (×0.85) a little less than an FA Cup.
 - **Unchanged:** the Champions League (35), league title (25 × strength) and World Cup/Euro (25) bonuses still use the key-player factor.
+
+## Sim desk (v57)
+
+A new tab (`src/Advisor.tsx`, analysis in `src/advisor.ts`) that suggests rather than simulates.
+
+**Season score.** Every club season of 8+ games, from stored seasons and the open save, gets a production index:
+- **Average rating**, adjusted for team results (ratings run lower at struggling sides): avg − 0.25 × (pts/game − 1.5).
+- **Involvement:** goals plus assists per game for attackers and midfielders, clean sheets per game for defenders and keepers.
+- **League strength.**
+
+The index is turned into a z-score against players in the same line (GK/DEF/MID/ATT) rated within ±2 (widened until there are 25 peers). Seasons combine 1 / 0.6 / 0.35 by recency, weighted by games and shrunk by apps/(apps+15).
+
+**Rating changes.**
+- The suggested change is round(2.5 × z), capped at ±6. Players 32+ rise one point less; players 23 and under drop one point less.
+- The ten strongest rises are rated 80+ (at most four defenders or keepers); the five strongest drops are rated 82+.
+- Each comes with bullet reasons, and the amounts can be edited.
+
+**Transfer ideas (up to 15).**
+- **Outgrown his club:** an 85+ player (83+ if 23 or under), producing, at a club that can't realistically win. He's paired with a competing club in a strong league that starts someone at least 3 worse in one of his positions, using that club's team sheet.
+- **Not producing · swap:** an 84+ starter at a big club well below his rating, a producing player from a smaller club in the same position to replace him, and a club where the star could reset.
+
+**Live Editor script.** The ticked rating changes export as a Lua script for Live Editor's Lua Engine (`luaScript`). It loops over the `players` table with `LE.db:GetTable` / `GetFirstRecord` / `GetNextValidRecord`, adds the change to every outfield (or keeper) attribute, sets `overallrating`, and raises `potential` if needed. Players are matched by ID and their overall at the time; an ID one off is accepted only on an exact overall match. It logs every change and anyone not found.
+
+## Sim desk per season (v58)
+
+The Sim desk now works one season at a time, with a season picker at the top.
+
+- **Default season:** the most recent one that has finished. A season counts as finished when every tracked league has played all its games and the Champions League final is done, or when a later season is stored. During a season (a March save, say) the desk keeps showing last season. It moves on once a save from after that season's UCL final is loaded.
+- **Who's suggested:** only players who played the chosen season. Earlier seasons still count as context (60%, then 35%). Later seasons are ignored.
+- **Club context:** where a team finished and its points per game come from the chosen season's final tables, not the open save's table. A summer save of a new season can't make every club look 0th on 0 pts.
+- **Seasons listed:** only seasons up to the one in the save you have open, because the suggestions and the Lua script apply to that save.

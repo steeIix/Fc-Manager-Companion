@@ -970,3 +970,33 @@ button.fame-name:hover { text-decoration: underline; }
 .review-badges + .review-badges { margin-top: 0; }
 .review-badges { display: grid; grid-template-columns: 70px 1fr; gap: 6px; align-items: start; }
 .rb-list { display: flex; flex-wrap: wrap; gap: 6px; } .rb-label { padding-top: 5px; align-self: start; }
+
+/* ---- Sim desk ---- */
+.sd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; margin-top: 14px; }
+.sd-card { background: var(--surface); border: 1px solid var(--line-soft); border-top: 3px solid var(--club); padding: 12px 14px; font-size: 13px; }
+.sd-card.swap { border-top-color: #d97706; }
+.sd-card header { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
+.sd-kind { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .07em; color: var(--ink-2); }
+.sd-who { display: flex; align-items: center; gap: 8px; }
+.sd-name { font: 800 17px var(--display); background: none; border: 0; padding: 0; color: inherit; cursor: pointer; text-align: left; } .sd-name:hover { text-decoration: underline; }
+.sd-ovr { font: 800 17px var(--display); color: var(--club); }
+.sd-move { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sd-club { display: inline-flex; align-items: center; gap: 6px; background: var(--bg); border: 1px solid var(--line-soft); padding: 3px 8px; font: 600 13px var(--body); color: inherit; cursor: pointer; }
+.sd-arrow { color: var(--ink-2); font-weight: 800; }
+.sd-card ul, .sd-why { margin: 0; padding-left: 18px; color: var(--ink-2); } .sd-card li, .sd-why li { margin: 3px 0; }
+.sd-ratings section { margin-top: 16px; }
+.sd-list { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--ink); }
+.sd-rate { border-bottom: 1px solid var(--line-soft); padding: 7px 4px; } .sd-rate:not(.on) { opacity: .6; }
+.sd-rate-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sd-rate .sd-name { font-size: 15px; }
+.sd-change { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-family: var(--display); font-size: 16px; }
+.sd-change .up { color: #16a34a; } .sd-change .down { color: #dc2626; }
+.sd-change select { font-size: 12px; padding: 2px 4px; }
+.sd-why { padding: 4px 0 4px 40px; font-size: 12.5px; }
+.sd-lua .bar { gap: 8px; }
+.sd-code { background: #0b0b0b; color: #e7e3d8; padding: 12px 14px; font-size: 11.5px; line-height: 1.45; overflow: auto; max-height: 360px; border: 1px solid var(--line-soft); }
+.sd-how { max-width: 820px; font-size: 14px; } .sd-how li { margin: 5px 0; }
+
+.sd-season { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 6px 0 14px; }
+.sd-season .seg button { font-variant-numeric: tabular-nums; }
+.sd-live { opacity: .65; font-weight: 400; font-size: .85em; }

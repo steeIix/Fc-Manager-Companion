@@ -7,6 +7,7 @@ import { Market } from './Market'
 import { Rankings } from './Rankings'
 import { Seasons, useSeasons, ClubSeasonReview, ClubHistory } from './Seasons'
 import { Cups } from './Cups'
+import { Advisor } from './Advisor'
 import { HonoursCtx, HonoursProvider, AwardBadge, AwardChip, type Honour } from './Honours'
 import { seasonKeyOf, editionOf } from './season'
 import { buildInWorker } from './loader'
@@ -106,7 +107,7 @@ function useTheme() {
 }
 const ThemeButton = ({ t }: { t: { theme: string; toggle: () => void } }) => <button className="theme-btn" onClick={t.toggle} aria-label="Toggle dark mode">{t.theme === 'dark' ? '☀ Light' : '☾ Dark'}</button>
 
-type View = { kind: 'market' } | { kind: 'transfers' } | { kind: 'games' } | { kind: 'shortlist' } | { kind: 'snapshots' } | { kind: 'leagues' } | { kind: 'league'; id: number } | { kind: 'club'; id: number } | { kind: 'players' } | { kind: 'my' } | { kind: 'me' } | { kind: 'rankings' } | { kind: 'seasons' } | { kind: 'cups' }
+type View = { kind: 'market' } | { kind: 'transfers' } | { kind: 'games' } | { kind: 'shortlist' } | { kind: 'snapshots' } | { kind: 'leagues' } | { kind: 'league'; id: number } | { kind: 'club'; id: number } | { kind: 'players' } | { kind: 'my' } | { kind: 'me' } | { kind: 'rankings' } | { kind: 'seasons' } | { kind: 'cups' } | { kind: 'simdesk' }
 
 const Rating = ({ v }: { v: number }) => <span className={'rt ' + (v >= 85 ? 'r5' : v >= 78 ? 'r4' : v >= 70 ? 'r3' : v >= 60 ? 'r2' : 'r1')}>{v}</span>
 const Pos = ({ p }: { p: string }) => <span className={'pos ' + posGroup(p).toLowerCase()}>{p}</span>
@@ -122,7 +123,7 @@ function StarButton({ p }: { p: Player }) { const targets = useContext(TargetCon
 const motionOn = () => { try { return localStorage.getItem('fc26-motion') !== 'off' } catch { return true } }
 function setMotion(on: boolean) { try { localStorage.setItem('fc26-motion', on ? 'on' : 'off') } catch {} document.documentElement.dataset.motion = on ? 'on' : 'off' }
 if (typeof document !== 'undefined') document.documentElement.dataset.motion = motionOn() ? 'on' : 'off'
-const SIMPLE_VIEWS = ['market', 'transfers', 'games', 'shortlist', 'snapshots', 'leagues', 'players', 'my', 'me', 'rankings', 'seasons', 'cups'] as const
+const SIMPLE_VIEWS = ['market', 'transfers', 'games', 'shortlist', 'snapshots', 'leagues', 'players', 'my', 'me', 'rankings', 'seasons', 'cups', 'simdesk'] as const
 function viewToHash(v: View, playerId?: number) {
   const base = 'id' in v ? `#/${v.kind}/${v.id}` : `#/${v.kind}`
   return playerId ? `${base}/p/${playerId}` : base
@@ -272,6 +273,7 @@ export default function App() {
           <button className={view.kind === 'leagues' || view.kind === 'league' ? 'on' : ''} onClick={() => setView({ kind: 'leagues' })}>Leagues &amp; clubs</button>
           <button className={view.kind === 'seasons' ? 'on' : ''} onClick={() => setView({ kind: 'seasons' })}>Seasons &amp; awards</button>
           {world.version === 27 && <button className={view.kind === 'cups' ? 'on' : ''} onClick={() => setView({ kind: 'cups' })}>Cups &amp; Europe</button>}
+          {world.version === 27 && <button className={view.kind === 'simdesk' ? 'on' : ''} onClick={() => setView({ kind: 'simdesk' })}>Sim desk</button>}
           <button className={view.kind === 'rankings' ? 'on' : ''} onClick={() => setView({ kind: 'rankings' })}>Strongest clubs</button>
           <button className={view.kind === 'players' ? 'on' : ''} onClick={() => setView({ kind: 'players' })}>Player search</button>
           <button className={view.kind === 'market' ? 'on' : ''} onClick={() => setView({ kind: 'market' })}>Market finder</button>
@@ -289,6 +291,7 @@ export default function App() {
         {view.kind === 'league' && <LeagueView league={world.leagues.find(l => l.id === view.id)!} back={() => setView({ kind: 'leagues' })} open={id => setView({ kind: 'club', id })} userClub={c.clubId} pick={setSel} world={world} />}
         {view.kind === 'club' && <ClubView team={world.teamById.get(view.id)!} world={world} back={() => setView({ kind: 'league', id: world.teamById.get(view.id)!.leagueId })} pick={setSel} gameId={game?.id} />}
         {view.kind === 'rankings' && <Rankings world={world} prevTeams={prev?.teams} prevLabel={prev?.label} openClub={id => setView({ kind: 'club', id })} pick={setSel} />}
+        {view.kind === 'simdesk' && <Advisor world={world} gameId={game?.id} pick={setSel} openClub={id => setView({ kind: 'club', id })} />}
         {view.kind === 'cups' && <Cups world={world} gameId={game?.id} openClub={id => setView({ kind: 'club', id })} />}
         {view.kind === 'seasons' && <Seasons world={world} gameId={game?.id} pick={setSel} openClub={id => setView({ kind: 'club', id })} />}
         {view.kind === 'players' && <Search world={world} pick={setSel} openClub={id => setView({ kind: 'club', id })} />}
