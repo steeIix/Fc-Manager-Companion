@@ -145,8 +145,11 @@ export function ratingSuggestions(world: World, verdicts: Map<number, Verdict>, 
     // Ballon d'Or-level award); reaching or climbing past it needs more the higher he goes. Potential is left alone.
     const gold = !!aw?.labels.some(l => /Ballon|Kopa|Yashin|Müller/.test(l) && !/^leading/.test(l))
     const elite = v.z + (aw ? aw.bonus * 0.5 : 0)
-    let line90: string | undefined
-    if (p.ovr >= 90 && v.z < 0.5) {
+    let line90: string | undefined, youngNote: string | undefined
+    if (p.ovr >= 90 && p.age <= 26) {
+      // Under 27 and already 90+: a dip in form isn't held against him.
+      if (delta < 0) { delta = 0; youngNote = `${p.age} and rated ${p.ovr}: a dip in form (${v.z > 0 ? '+' : ''}${v.z.toFixed(1)} sd) isn't held against a young star, so no drop` }
+    } else if (p.ovr >= 90 && v.z < 0.5) {
       // A Ballon d'Or-level award keeps him at 90, not at whatever he was.
       const to = Math.max(p.ovr - 6, gold ? 90 : v.z < -0.5 ? 88 : 89)
       if (p.ovr + delta > to) { delta = to - p.ovr; line90 = `Rated ${p.ovr} but not playing like it: ${v.z >= 0 ? 'only ' : ''}${v.z > 0 ? '+' : ''}${v.z.toFixed(1)} sd against players rated around him${gold ? `. His ${aw!.labels.filter(l => /Ballon|Kopa|Yashin|Müller/.test(l)).join(', ')} keeps him at 90, no higher` : `, and no Ballon d'Or-level award. 90+ is kept for clearly elite seasons`}, so he drops to ${to} (potential unchanged)` }
@@ -163,6 +166,7 @@ export function ratingSuggestions(world: World, verdicts: Map<number, Verdict>, 
     if (l0.lw >= 0.75) reasons.push(`Done in one of the strongest leagues (${l0.league}, ×${l0.lw})`)
     else if (l0.lw <= 0.35) reasons.push(`${l0.league} is a weaker league (×${l0.lw}), so the change is kept modest`)
     if (line90) reasons.push(line90)
+    if (youngNote) reasons.push(youngNote)
     if (underrated) reasons.push(`A regular at ${p.team}, one of the big clubs, playing far above an ${p.ovr}: underrated`)
     let potDelta = 0
     // Potential stays where it is for players already 86+; it only moves for prospects below that.
@@ -334,7 +338,7 @@ export function transferSuggestions(world: World, verdicts: Map<number, Verdict>
       const seasonsThere = (ucl?.seasons ?? []).filter(s => +s.slice(0, 4) >= p.joined.getUTCFullYear() - (p.joined.getUTCMonth() < 6 ? 1 : 0))
       if (seasonsThere.some(s => uclDepth(t.id, s) === 6)) continue
       const v = verdicts.get(p.id); if (!v || v.z < -0.8 || ci.lw < 0.45) continue
-      add({ kind: 'lastshot', p, from: t, options: options(p, t, elite, 'lastshot', nearElite), reasons: [
+      add({ kind: 'lastshot', p, from: t, options: options(p, t, elite, 'lastshot'), reasons: [
         `${years.toFixed(0)} years at ${t.name} (since ${p.joined.getUTCFullYear()}), no Champions League in the season${seasonsThere.length === 1 ? '' : 's'} tracked here (${seasonsThere.length > 1 ? `${seasonsThere[0]}–${seasonsThere[seasonsThere.length - 1]}` : seasonsThere[0] ?? season})`,
         `${t.name} ${uclText(t.id)} in ${season}${ci.pos ? `, ${ctx ? 'finished' : 'are'} ${ord(ci.pos)} in the league` : ''}`,
         `${p.age} now: if he's going to win it, the next two or three seasons are the window`,

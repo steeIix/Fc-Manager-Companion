@@ -586,3 +586,9 @@ Tick "Add to script" to include a move and edit its fee, wage, length or loan. `
 - **Default ticks:** these 90-line drops are ticked by default, along with the rises. On the Chelsea 2027/28 save that takes the number of 90+ players from 19 to about 15.
 
 **Underrated.** A regular at a big club gets the "Underrated" tag if he plays 25+ games at +1 sd or better and is rated 76+. A big club here means 4½+ stars and 7+ international prestige. These players rank ×1.4 (Samuel Lino, Foden).
+
+## Sim desk tweaks (v63)
+
+**Superstar moves.** These go only to five-star clubs. The 4½-star top-up (AC Milan and the like) is gone, so some superstars show one or two options instead of three. "Outgrown" stars can still be topped up.
+
+**The 90 line spares young stars.** Under-27s rated 90+ aren't dropped for a dip in form; their "Why" says so. The 90-line drop now targets players aged 27 and over who aren't playing like a 90 (Dembélé 91 → 89, Saliba 90 → 89). Yamal, Bellingham, Pedri, João Neves, Cubarsí, Diomande and Pacho keep their ratings.
