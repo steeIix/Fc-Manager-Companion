@@ -902,3 +902,40 @@ button.fame-name:hover { text-decoration: underline; }
 @media (max-width: 640px) { .q-tag { display: none; } }
 .review-mgr { margin: 8px 0 0; font-size: 14px; }
 .club-mgr { margin-top: 2px; }
+.small-seg { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; border: 0; }
+.small-seg button { padding: 4px 10px; font-size: 12px; border: 1px solid var(--line); }
+.squad-tbl th.sortable { cursor: pointer; user-select: none; } .squad-tbl th.sortable:hover, .squad-tbl th.sortable.on { color: var(--ink); }
+.squad-tbl tr.tier-row td { background: var(--surface); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; padding: 7px 10px; border-top: 2px solid var(--line); }
+.squad-tbl tr.tier-row td .dim { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.fc-chev { width: 12px; color: var(--ink-2); font-size: 11px; margin-right: -4px; }
+.fc-row.open { background: var(--hover); }
+.key-people { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px 18px; padding: 8px 12px 10px 56px; border-bottom: 1px solid var(--line-soft); background: var(--surface); font-size: 13px; cursor: default; }
+.key-people > div { display: flex; flex-direction: column; min-width: 120px; }
+.key-people b { font-size: 13.5px; } .key-people small { color: var(--ink-2); font-size: 11.5px; }
+.kp-pos { font-size: 10px; color: var(--ink-2); font-weight: 700; }
+.kp-mgr { padding-right: 14px; border-right: 1px solid var(--line-soft); }
+.kp-open { margin-left: auto; align-self: center; }
+.link-btn { background: none; border: 0; color: var(--club); font: 600 12.5px var(--body); cursor: pointer; padding: 2px 4px; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 640px) { .key-people { padding-left: 12px; } }
+.run-dock { position: fixed; z-index: 30; right: 18px; bottom: 14px; left: max(18px, calc(var(--side-w, 248px) + 18px)); padding: 8px 12px 10px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-top: 3px solid #d4af37; box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+.run-dock.uefa { background: #0a1747; color: #f2f5ff; --club: #9fc0ff; --surface: rgba(255,255,255,.07); --line-soft: rgba(190,205,255,.16); --line: rgba(190,205,255,.45); --ink: #f2f5ff; --ink-2: #aab8e6; }
+.run-dock.min { left: auto; }
+@media (max-width: 900px) { .run-dock { left: 10px; right: 10px; } }
+.run-dock-head { display: flex; align-items: center; gap: 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
+.run-cards { display: flex; gap: 12px; overflow-x: auto; max-height: 46vh; overflow-y: auto; padding-bottom: 4px; }
+.run-cards .run-card { flex: 0 0 320px; }
+.run-hint { margin: 4px 0 8px; }
+.run-card { background: var(--surface); border: 1px solid var(--line-soft); border-top: 3px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.run-card.champion { border-top-color: #d4af37; }
+.run-head { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 15px; }
+.run-x { margin-left: auto; background: none; border: 0; color: var(--ink-2); font-size: 18px; cursor: pointer; line-height: 1; }
+.run-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.run-steps li { display: grid; grid-template-columns: 104px 1fr; gap: 8px; padding: 2px 0 2px 8px; border-left: 3px solid var(--line-soft); }
+.run-steps li span { color: var(--ink-2); font-size: 11.5px; } .run-steps li b { font-weight: 600; }
+.run-steps li.r-w { border-left-color: #16a34a; } .run-steps li.r-l { border-left-color: #dc2626; } .run-steps li.r-t { border-left-color: #5d8bff; }
+.run-people { list-style: none; margin: 0; padding: 6px 0 0; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 2px; }
+.run-people li { display: grid; grid-template-columns: 78px 1fr auto; gap: 8px; align-items: baseline; }
+.run-people li span { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); }
+.run-people li small { color: var(--ink-2); font-size: 11.5px; white-space: nowrap; }
+.tie-team.pinned, .fc-row.pinned { outline: 2px solid #d4af37; outline-offset: -2px; }
+.cup-view.has-dock { padding-bottom: 52vh; }

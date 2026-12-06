@@ -14,12 +14,12 @@ export function useSeasons(world: World, gameId: string | undefined, refresh = 0
   useEffect(() => { let live = true
     if (gameId) allSnapshots(gameId).then(snaps => { if (!live) return
       setStored(snaps.filter(s => s.rec && (s.ver ?? 26) === world.version).map(s => ({ key: keyOf(s), rec: s.rec!, live: false,
-        people: new Map(s.players.map(p => [p.id, { name: p.n, pos: p.pos, age: p.age }])),
+        people: new Map(s.players.map(p => [p.id, { name: p.n, pos: p.pos, age: p.age, ovr: p.ovr, team: p.t }])),
         teams: new Map(s.teams.map(t => [t.id, { name: t.n, league: t.lg }])) }))) })
     return () => { live = false } }, [gameId, world, refresh])
   return useMemo(() => {
     const cur: SeasonEntry = { key: seasonKeyOf(world), rec: recFromWorld(world), live: true,
-      people: new Map(world.players.map(p => [p.id, { name: p.name, pos: p.pos, age: p.age }])),
+      people: new Map(world.players.map(p => [p.id, { name: p.name, pos: p.pos, age: p.age, ovr: p.ovr, team: p.teamId }])),
       teams: new Map(world.teams.map(t => [t.id, { name: t.name, league: t.league }])) }
     const byKey = new Map(stored.map(s => [s.key, s])); byKey.set(cur.key, cur)
     return creditTournaments([...byKey.values()].sort((a, b) => a.key.localeCompare(b.key)))
@@ -75,29 +75,69 @@ const qualifies = (z: Zone, league: string) => {
 }
 
 // ---- League tables, styled like the game's: zone strip, form of the season, champion badge
+/** Key players for a club in one competition: top scorer, creator, best-rated regular, keeper. */
+export function keyPicks(e: SeasonEntry, team: number, comp?: number, fallback = true) {
+  const rows = comp != null ? rowsOf(e.rec).filter(r => r.team === team && r.comp === comp) : []
+  type Pick = { pid: number; label: string; stat: string }
+  const picks: Pick[] = [], used = new Set<number>()
+  const take = (list: typeof rows, label: string, stat: (r: typeof rows[number]) => string) => { const r = list.find(x => !used.has(x.pid)); if (r) { used.add(r.pid); picks.push({ pid: r.pid, label, stat: stat(r) }) } }
+  if (rows.length) {
+    const most = Math.max(...rows.map(r => r.apps)), regulars = rows.filter(r => r.apps >= most / 3)
+    take(rows.filter(r => r.goals > 0).sort((a, b) => b.goals - a.goals || a.apps - b.apps), 'Top scorer', r => `${r.goals} goal${r.goals === 1 ? '' : 's'}`)
+    take(rows.filter(r => r.assists > 0).sort((a, b) => b.assists - a.assists || a.apps - b.apps), 'Creator', r => `${r.assists} assist${r.assists === 1 ? '' : 's'}`)
+    take(regulars.filter(r => r.rated).sort((a, b) => avgOf(b) - avgOf(a)), 'Best rated', r => `${shownAvg(r).toFixed(2)} avg`)
+    take(rows.filter(r => posGroup(e.people.get(r.pid)?.pos ?? '') === 'GK').sort((a, b) => b.apps - a.apps), 'Keeper', r => `${r.cs} clean sheet${r.cs === 1 ? '' : 's'}`)
+  } else if (fallback) {
+    // No player stats for this competition: show the best-rated players instead.
+    for (const [pid, p] of [...e.people].filter(([, p]) => p.team === team).sort((a, b) => (b[1].ovr ?? 0) - (a[1].ovr ?? 0)).slice(0, 4)) picks.push({ pid, label: p.pos, stat: `${p.ovr} OVR` })
+  }
+  return picks
+}
+export function KeyPick({ e, world, k }: { e: SeasonEntry; world: World; k: { pid: number; label: string; stat: string } }) {
+  const ppl = e.people.get(k.pid)
+  return <div className="kp"><span className="fame-label">{k.label}</span><b>{ppl?.name ?? world.playerById.get(k.pid)?.name ?? `#${k.pid}`}</b>{ppl && <span className="kp-pos">{ppl.pos}</span>}<small>{k.stat}</small></div>
+}
+/** A club's season at a glance: manager and 3–4 key players. */
+function KeyPeople({ e, world, team, comp, openClub }: { e: SeasonEntry; world: World; team: number; comp?: number; openClub: (id: number) => void }) {
+  const mgr = e.rec.managers.find(m => m[0] === team)?.[1], picks = keyPicks(e, team, comp)
+  return <div className="key-people" onClick={ev => ev.stopPropagation()}>
+    <div className="kp-mgr"><span className="fame-label">Manager</span><b>{mgr ?? '–'}</b></div>
+    {picks.map(k => <KeyPick key={k.pid} e={e} world={world} k={k} />)}
+    {!picks.length && <span className="dim small">No players on record for this club.</span>}
+    {world.teamById.has(team) && <button className="link-btn kp-open" onClick={() => openClub(team)}>Club page →</button>}
+  </div>
+}
+
 function Tables({ e, world, openClub }: { e: SeasonEntry; world: World; openClub: (id: number) => void }) {
   const leagues = e.rec.tables.filter(t => t.rows.length >= 10 * 7)
   const season = leagues.filter(l => !isCalendarLeague(l.name)), calendar = leagues.filter(l => isCalendarLeague(l.name))
   const userLeague = world.career.club?.leagueId
   const [lg, setLg] = useState<number>(-1)
+  // Rows open into a small key-players strip; several can stay open at once to compare clubs.
+  const [open, setOpen] = useState<Set<number>>(new Set())
+  const toggle = (t: number) => setOpen(o => { const n = new Set(o); n.has(t) ? n.delete(t) : n.add(t); return n })
   const cur = leagues.find(l => l.league === lg) ?? leagues.find(l => l.league === userLeague) ?? season[0] ?? leagues[0]
   if (!cur) return <p className="dim">No league tables in this season's save.</p>
   const rows = tableOf(e.rec, cur.league), size = rows.length, finished = rows.every(r => r.p === (size - 1) * 2)
   const played = Math.max(0, ...rows.map(r => r.p)), cy = calendarYear(cur.name, e.rec.asOf, played, cur.live)
   const yearOf = (l: typeof leagues[number]) => calendarYear(l.name, e.rec.asOf, Math.max(0, ...tableOf(e.rec, l.league).map(r => r.p)), l.live)
   const zonesUsed = [...new Set(rows.map(r => zoneOf(cur.name, r.pos, size)).filter(Boolean))] as Zone[]
+  const leagueComp = e.rec.comps.find(c => c.kind === 'league' && c.leagueId === cur.league)?.id
   return <>
     <div className="bar"><select value={cur.league} onChange={ev => setLg(+ev.target.value)} aria-label="League">
       <optgroup label={`${e.key} season`}>{season.map(l => <option key={l.league} value={l.league}>{l.name}</option>)}</optgroup>
       {calendar.length > 0 && <optgroup label="Calendar-year leagues">{calendar.map(l => <option key={l.league} value={l.league}>{l.name} · {yearOf(l)}</option>)}</optgroup>}</select>
+      <button className="link-btn" onClick={() => setOpen(o => o.size ? new Set() : new Set(rows.map(r => r.team)))}>{open.size ? 'Close all' : 'Open all'}</button>
       <span className="count">{cy ? `${cy} season · ` : ''}{finished ? 'Final table' : played === 0 ? 'Not started yet' : `As it stands · ${played} of ${(size - 1) * 2} games`}</span></div>
     {cy && <p className="dim small" style={{ margin: '6px 0 0' }}>{cur.name.replace(/\s*\(\d\)$/, '')} plays a calendar year, so this is its {cy} season, not {e.key}. It counts towards Club and Coach of the Year once it's complete.{cur.live != null && cy < new Date(e.rec.asOf).getUTCFullYear() ? ` Its ${cy + 1} season ${cur.live ? `is ${cur.live} games in` : "hasn't started yet"}.` : ''}</p>}
     <div className="fc-table">
       <div className="fc-head"><span>Pos</span><span>Club</span><span>P</span><span>W</span><span>D</span><span>L</span><span className="hide-s">GF</span><span className="hide-s">GA</span><span>GD</span><span>Pts</span></div>
       {rows.map(r => { const z = zoneOf(cur.name, r.pos, size), user = r.team === world.career.clubId
-        return <div key={r.team} className={'fc-row' + (user ? ' user' : '') + (z ? ' z-' + z : '')} onClick={() => world.teamById.has(r.team) && openClub(r.team)}>
-          <span className="fc-pos">{r.pos}</span><span className="fc-club"><TeamCell id={r.team} e={e} world={world} />{r.pos === 1 && finished && z === 'champion' && <span className="champ-tag">Champions</span>}{z && <span className={'q-tag z-' + z + (finished ? '' : ' pending')} title={finished ? 'Qualified for' : 'As it stands'}>{qualifies(z, cur.name)}</span>}</span>
-          <span>{r.p}</span><span>{r.w}</span><span>{r.d}</span><span>{r.l}</span><span className="hide-s">{r.gf}</span><span className="hide-s">{r.ga}</span><span>{r.gf - r.ga > 0 ? '+' : ''}{r.gf - r.ga}</span><span className="fc-pts">{r.pts}</span></div> })}
+        const isOpen = open.has(r.team)
+        return <Fragment key={r.team}><div className={'fc-row' + (user ? ' user' : '') + (z ? ' z-' + z : '') + (isOpen ? ' open' : '')} onClick={() => toggle(r.team)} aria-expanded={isOpen}>
+          <span className="fc-pos">{r.pos}</span><span className="fc-club"><span className="fc-chev">{isOpen ? '▾' : '▸'}</span><TeamCell id={r.team} e={e} world={world} />{r.pos === 1 && finished && z === 'champion' && <span className="champ-tag">Champions</span>}{z && <span className={'q-tag z-' + z + (finished ? '' : ' pending')} title={finished ? 'Qualified for' : 'As it stands'}>{qualifies(z, cur.name)}</span>}</span>
+          <span>{r.p}</span><span>{r.w}</span><span>{r.d}</span><span>{r.l}</span><span className="hide-s">{r.gf}</span><span className="hide-s">{r.ga}</span><span>{r.gf - r.ga > 0 ? '+' : ''}{r.gf - r.ga}</span><span className="fc-pts">{r.pts}</span></div>
+          {isOpen && <KeyPeople e={e} world={world} team={r.team} comp={leagueComp} openClub={openClub} />}</Fragment> })}
     </div>
     {zonesUsed.length > 0 && <div className="zone-legend">{zonesUsed.map(z => <span key={z} className={'z-' + z}><i />{ZONE_LABEL[z]}</span>)}</div>}
     <p className="dim small">{finished ? 'Tags show what each club qualified for.' : 'Tags show what each club would qualify for if the season ended today.'} Zones follow the usual real-world allocation for each league; UEFA's extra European Performance Spots and cup-winner places aren't modelled.</p>
@@ -268,9 +308,37 @@ export function clubHonours(e: SeasonEntry, teamId: number) {
   return { lt, me, size, finished, zone, trophies, finals, honours, comps }
 }
 
+type SquadLine = { apps: number; goals: number; assists: number; cs: number; rsum: number; rated: number; comps: string[] }
+type SquadSort = 'squad' | 'ovr' | 'apps' | 'goals' | 'assists' | 'cs' | 'avg'
+type SquadRow = { kind: 'player'; pid: number; x: SquadLine } | { kind: 'tier'; label: string; note: string }
+const LINE = { GK: 0, DEF: 1, MID: 2, ATT: 3 } as Record<string, number>
+/**
+ * Squad order: the season's regular XI first (most-used keeper plus the ten most-used outfielders), set out
+ * GK → defence → midfield → attack; then the rotation players (a third of the games or more), then the rest.
+ * Clicking a column sorts the whole squad by it instead.
+ */
+function squadOrder(per: Map<number, SquadLine>, e: SeasonEntry, world: World, sort: SquadSort): SquadRow[] {
+  const ovr = (pid: number) => e.people.get(pid)?.ovr ?? world.playerById.get(pid)?.ovr ?? 0
+  const pos = (pid: number) => posGroup(e.people.get(pid)?.pos ?? world.playerById.get(pid)?.pos ?? 'CM')
+  const all = [...per].map(([pid, x]) => ({ kind: 'player' as const, pid, x }))
+  if (sort !== 'squad') {
+    const v = (r: typeof all[number]) => sort === 'ovr' ? ovr(r.pid) : sort === 'avg' ? (r.x.rated ? r.x.rsum / r.x.rated : 0) : r.x[sort]
+    return all.sort((a, b) => v(b) - v(a) || b.x.apps - a.x.apps)
+  }
+  const byUse = all.slice().sort((a, b) => b.x.apps - a.x.apps || ovr(b.pid) - ovr(a.pid))
+  const gk = byUse.find(r => pos(r.pid) === 'GK'), xi = [...(gk ? [gk] : []), ...byUse.filter(r => r !== gk && pos(r.pid) !== 'GK').slice(0, 10)]
+  xi.sort((a, b) => LINE[pos(a.pid)] - LINE[pos(b.pid)] || b.x.apps - a.x.apps)
+  const games = byUse[0]?.x.apps ?? 0, rest = byUse.filter(r => !xi.includes(r))
+  const rotation = rest.filter(r => r.x.apps >= games / 3), fringe = rest.filter(r => r.x.apps < games / 3)
+  return [{ kind: 'tier', label: 'Regular XI', note: 'most-used keeper and ten outfielders' }, ...xi,
+    ...(rotation.length ? [{ kind: 'tier' as const, label: 'Rotation', note: `a third of the games or more (${Math.ceil(games / 3)}+ apps)` }, ...rotation] : []),
+    ...(fringe.length ? [{ kind: 'tier' as const, label: 'Squad & fringe', note: 'fewer appearances' }, ...fringe] : [])]
+}
+
 export function ClubSeasonReview({ teamId, world, seasons, initial, pick }: { teamId: number; world: World; seasons: SeasonEntry[]; initial?: string; pick: (p: Player) => void }) {
   const mine = seasons.filter(s => rowsOf(s.rec).some(r => r.team === teamId) || s.rec.tables.some(t => tableOf(s.rec, t.league).some(r => r.team === teamId)))
   const [key, setKey] = useState(initial ?? '')
+  const [sort, setSort] = useState<SquadSort>('squad')
   useEffect(() => { if (initial) setKey(initial) }, [initial])
   const e = mine.find(s => s.key === key) ?? mine[mine.length - 1]
   if (!e) return <p className="dim">No season data for this club yet. FC 27 saves carry it; import a save near the end of each season to keep it.</p>
@@ -280,8 +348,8 @@ export function ClubSeasonReview({ teamId, world, seasons, initial, pick }: { te
   const per = new Map<number, { apps: number; goals: number; assists: number; cs: number; rsum: number; rated: number; comps: string[] }>()
   for (const r of rows) { const x = per.get(r.pid) ?? per.set(r.pid, { apps: 0, goals: 0, assists: 0, cs: 0, rsum: 0, rated: 0, comps: [] }).get(r.pid)!
     x.apps += r.apps; x.goals += r.goals; x.assists += r.assists; x.cs += r.cs; x.rsum += r.rsum; x.rated += r.rated; if (r.goals) x.comps.push(`${comps.get(r.comp)?.name ?? '?'} ${r.goals}`) }
-  const squad = [...per].sort((x, y) => y[1].goals - x[1].goals || y[1].assists - x[1].assists || y[1].apps - x[1].apps)
-  const totalGoals = squad.reduce((s, [, x]) => s + x.goals, 0)
+  const totalGoals = [...per.values()].reduce((s, x) => s + x.goals, 0)
+  const squad = squadOrder(per, e, world, sort)
   const inProgress = e.live && !finished
   return <div className="review">
     {mine.length > 1 && <div className="season-chips small">{mine.map(s => <button key={s.key} className={s === e ? 'on' : ''} onClick={() => setKey(s.key)}>{s.key}</button>)}</div>}
@@ -296,9 +364,11 @@ export function ClubSeasonReview({ teamId, world, seasons, initial, pick }: { te
       {trophies.map(t => <span key={t} className="trophy">🏆 {t}</span>)}{finals.map(t => <span key={t} className="trophy silver">Runners-up · {t}</span>)}
       {honours.map(h => <span key={h} className="honour">★ {h}</span>)}</div>}
     <h3 className="section-h">Squad stats <span className="dim">· club competitions · {totalGoals} goals</span></h3>
-    <div className="table-scroll"><table className="tbl"><thead><tr><th>Player</th><th className="num">Apps</th><th className="num">Goals</th><th className="num">Assists</th><th className="num">CS</th><th className="num">Avg</th><th>Goals by competition</th></tr></thead>
-      <tbody>{squad.map(([pid, x]) => { const p = world.playerById.get(pid), ppl = e.people.get(pid)
-        return <tr key={pid} className={p ? 'click' : ''} onClick={() => p && pick(p)}><td className="name">{ppl?.name ?? p?.name ?? `#${pid}`} {ppl && <Pos p={ppl.pos} />}</td><td className="num">{x.apps}</td><td className="num"><b>{x.goals}</b></td><td className="num">{x.assists}</td><td className="num">{x.cs}</td><td className="num">{x.rated ? shownAvg(x).toFixed(2) : '–'}</td><td className="dim small">{x.comps.join(' · ')}</td></tr> })}</tbody></table></div>
+    <div className="seg small-seg"><button className={sort === 'squad' ? 'on' : ''} onClick={() => setSort('squad')}>Squad order</button><span className="dim small">or click a column to sort by it</span></div>
+    <div className="table-scroll"><table className="tbl squad-tbl"><thead><tr><th>Player</th>
+      {([['ovr', 'OVR'], ['apps', 'Apps'], ['goals', 'Goals'], ['assists', 'Assists'], ['cs', 'CS'], ['avg', 'Avg']] as const).map(([k, l]) => <th key={k} className={'num sortable' + (sort === k ? ' on' : '')} onClick={() => setSort(k)}>{l}{sort === k ? ' ▾' : ''}</th>)}<th>Goals by competition</th></tr></thead>
+      <tbody>{squad.map(row => row.kind === 'tier' ? <tr key={'t' + row.label} className="tier-row"><td colSpan={8}>{row.label}<span className="dim"> · {row.note}</span></td></tr> : (() => { const { pid, x } = row, p = world.playerById.get(pid), ppl = e.people.get(pid)
+        return <tr key={pid} className={p ? 'click' : ''} onClick={() => p && pick(p)}><td className="name">{ppl?.name ?? p?.name ?? `#${pid}`} {ppl && <Pos p={ppl.pos} />}</td><td className="num">{ppl?.ovr ?? '–'}</td><td className="num">{x.apps}</td><td className="num"><b>{x.goals}</b></td><td className="num">{x.assists}</td><td className="num">{x.cs}</td><td className="num">{x.rated ? shownAvg(x).toFixed(2) : '–'}</td><td className="dim small">{x.comps.join(' · ')}</td></tr> })())}</tbody></table></div>
   </div>
 }
 

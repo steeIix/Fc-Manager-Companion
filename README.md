@@ -375,3 +375,24 @@ Norway, Sweden, the MLS, Argentina, Brazil, Ireland, Korea, China, Japan, Finlan
 - **Club header:** every club page shows the manager and the day he took over (`manager.managerjointeamdate`).
 - **Season review:** shows the season's manager. If he took over after 1 July, it says so ("took over 2 Dec 2031") and names who he replaced. The replaced manager comes from an earlier save of the same season (kept as `pastManagers` when a newer save replaces it) or, failing that, the stored season before.
 - **History tab:** a Manager column, with "Old → New" for a mid-season change.
+
+## Squad stats order (v45)
+
+The season review's squad table opens in **squad order**:
+- **Regular XI:** the most-used keeper and the ten most-used outfielders, set out keeper → defence → midfield → attack.
+- **Rotation:** players with a third of the games or more.
+- **Squad & fringe:** everyone else.
+
+Within a group, players are ordered by appearances, then rating. There's now an OVR column (the rating at the save's date). Click OVR, Apps, Goals, Assists, CS or Avg to sort the whole squad by that column instead.
+
+## Key players in league tables (v46)
+
+Click a row in a league table to open a small strip under it: the manager, top scorer, top creator (assists), best-rated regular (a third of the games or more) and the keeper with the most appearances, each with their stat. Several rows can stay open at once to compare clubs; **Open all / Close all** sits next to the league picker. Leagues without player stats (not in deeper simulation) show the four best-rated players instead. **Club page →** in the strip opens the club.
+
+## Tournament run cards (v47)
+
+On **Cups & Europe**, clicking any club (in a bracket tie, an earlier-round tie or a league-phase/group table) pins a card for its run in that competition:
+- **Run:** every stage with its result (league-phase position and points; each tie's score and opponent, green for through and red for out).
+- **People:** the manager, plus top scorer, creator, best-rated regular and keeper, all from that competition's stats only.
+
+Pinned clubs are outlined in gold. The cards sit in a dock at the bottom of the screen that stays put while you scroll the bracket; it can be hidden or cleared, and several cards can be pinned side by side. In league tables the same key players come from that league (`keyPicks` in `src/Seasons.tsx`).

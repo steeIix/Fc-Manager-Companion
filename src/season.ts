@@ -18,7 +18,7 @@ export interface SeasonRec {
 }
 export interface SRow { pid: number; team: number; comp: number; apps: number; goals: number; assists: number; cs: number; yellows: number; reds: number; rsum: number; rated: number }
 export interface TableRow { team: number; pos: number; w: number; d: number; l: number; gf: number; ga: number; pts: number; p: number }
-export interface Person { name: string; pos: string; age: number }
+export interface Person { name: string; pos: string; age: number; ovr?: number; team?: number }
 
 /** "2031/32". FC 27 dates the season from the save's day; a June save with club stats already cleared belongs to the next season. */
 export function seasonKeyOf(w: World): string {
