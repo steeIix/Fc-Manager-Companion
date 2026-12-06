@@ -602,3 +602,12 @@ A save from after a summer World Cup or Euro (for example 17 July 2028, with Eur
 - **Ballon d'Or and honours:** the winners' bonus already applied (Fermín +25, Yamal +14 on this save). Euro and World Cup awards now count like Champions League awards in the Sim desk's award bonus.
 - **Player card:** the tournament row now says it counts for the season that ended that summer, instead of "earlier tournament, not in totals".
 - **Summer-save notice:** it now says the tournament was read and added to last season.
+
+## World Cup and Euro weigh heavily in the Ballon d'Or (v65)
+
+- **Winning the tournament:** worth more than winning the Champions League (35). A World Cup is 70 and a Euro 55, × key-player factor. Other international tournaments are 35.
+- **Losing the final:** 35% of the winner's bonus.
+- **Top scorer and best player:** +20 each, like the Champions League races.
+- **Goals and assists:** those at a World Cup or Euro count ×1.5, the same as the Champions League. Qualifiers count ×0.5.
+- **On the Chelsea 2027/28 save with Euro 2028:** Fermín 100 → 132, Yamal 103 → 122. Esposito gets the Italy finalist bonus.
+- **"How it's scored" panel:** lists the new values.
