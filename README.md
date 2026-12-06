@@ -592,3 +592,13 @@ Tick "Add to script" to include a move and edit its fee, wage, length or loan. `
 **Superstar moves.** These go only to five-star clubs. The 4½-star top-up (AC Milan and the like) is gone, so some superstars show one or two options instead of three. "Outgrown" stars can still be topped up.
 
 **The 90 line spares young stars.** Under-27s rated 90+ aren't dropped for a dip in form; their "Why" says so. The 90-line drop now targets players aged 27 and over who aren't playing like a 90 (Dembélé 91 → 89, Saliba 90 → 89). Yamal, Bellingham, Pedri, João Neves, Cubarsí, Diomande and Pacho keep their ratings.
+
+## Summer tournaments in a post-season save (v64)
+
+A save from after a summer World Cup or Euro (for example 17 July 2028, with Euro 2028 complete) is read in full. The tournament is filed under the season that ended that summer (2027/28) everywhere:
+
+- **Cups & Europe:** World Cup and Euro cups are grouped by edition. Each season shows the edition played the summer it ended, taken from the save that holds the most of it. Euro 2028 now appears under 2027/28 with Spain as winners. Before, it appeared under 2028/29 as "Final not played yet", because the final had already been credited to 2027/28.
+- **European awards:** the World Cup and Euro credited to a season get their own tab ("Euro 2028"), with player of the tournament, top scorer, assists, golden glove and young player.
+- **Ballon d'Or and honours:** the winners' bonus already applied (Fermín +25, Yamal +14 on this save). Euro and World Cup awards now count like Champions League awards in the Sim desk's award bonus.
+- **Player card:** the tournament row now says it counts for the season that ended that summer, instead of "earlier tournament, not in totals".
+- **Summer-save notice:** it now says the tournament was read and added to last season.

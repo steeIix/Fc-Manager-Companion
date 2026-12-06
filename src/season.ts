@@ -285,7 +285,8 @@ export function computeAwards(rec: SeasonRec, people: Map<number, Person>): Seas
   const cruyff = teamScores.filter(t => t.manager).map(t => { const r = teamsInTables.find(x => x.team === t.team)!; return { ...t, score: t.score + (r.gf - r.ga) / Math.max(1, r.p) * 6 * leagueWeight(r.name) } }).sort((a, b) => b.score - a.score).slice(0, 10)
   // European competitions: the same races as the leagues, plus the final.
   const europe: CupAwards[] = []
-  for (const comp of rec.comps.filter(c => c.kind === 'continental')) {
+  // Plus the World Cup / Euro credited to this season (national teams).
+  for (const comp of rec.comps.filter(c => c.kind === 'continental' || (c.kind === 'international' && /\bEuro\b|World Cup/i.test(c.name)))) {
     const cr = rows.filter(r => r.comp === comp.id); if (!cr.length) continue
     const maxApps = Math.max(...cr.map(r => r.apps)); if (maxApps < 2) continue   // one-off matches (Super Cup) have no race
     const minApps = Math.max(2, Math.round(maxApps * 0.5))
@@ -297,7 +298,7 @@ export function computeAwards(rec: SeasonRec, people: Map<number, Person>): Seas
       glove: top(cr.filter(r => isGK(r.pid)), r => r.cs * 1000 - r.apps, r => `${r.cs}`),
       young: top(cr.filter(r => r.apps >= minApps && age(r.pid) < 21), r => avgOf(r), r => shownAvg(r).toFixed(2)) })
   }
-  const order = ['UEFA Champions League', 'UEFA Europa League', 'UEFA Conference League']
+  const order = ['UEFA Champions League', 'UEFA Europa League', 'UEFA Conference League', 'FIFA World Cup', 'UEFA Euro']
   europe.sort((a, b) => (order.indexOf(a.comp.name) + 1 || 9) - (order.indexOf(b.comp.name) + 1 || 9))
   return { europe, leagues, ballon: ballon.slice(0, 30), kopa, yashin, muller, cruyff, club, uclWinner: ucl }
 }

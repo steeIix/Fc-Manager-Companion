@@ -179,7 +179,7 @@ function EuropeAwards({ e, world, pick }: { e: SeasonEntry; world: World; pick: 
   if (!a.europe.length) return <div className="uefa-theme"><p>No European competition stats in this season's save.</p></div>
   const cur = a.europe.find(c => c.comp.id === sel) ?? a.europe[0]
   return <div className="uefa-theme">
-    <div className="uefa-tabs">{a.europe.map(c => <button key={c.comp.id} className={c === cur ? 'on' : ''} onClick={() => setSel(c.comp.id)}>{c.comp.name.replace(/^UEFA /, '')}</button>)}</div>
+    <div className="uefa-tabs">{a.europe.map(c => <button key={c.comp.id} className={c === cur ? 'on' : ''} onClick={() => setSel(c.comp.id)}>{c.comp.name.replace(/^UEFA /, '')}{c.comp.kind === 'international' ? ` ${parseInt(e.key) + 1}` : ''}</button>)}</div>
     <EuropeComp c={cur} e={e} world={world} pick={pick} />
   </div>
 }

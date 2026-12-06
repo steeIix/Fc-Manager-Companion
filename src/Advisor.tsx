@@ -45,7 +45,7 @@ function awardBoost(e: SeasonEntry): AwardBoost {
     const label = `${h.pending ? 'leading the ' : ''}${h.title}${h.scope ? ` (${h.scope})` : ''}${h.pending ? ' race' : ''}`, half = h.pending ? 0.5 : 1
     if (h.style === 'gold') add(h.pid, (h.title === "Ballon d'Or" ? 3 : 2) * half, label)
     else if (h.style === 'league') { const lw = 0.4 + 0.6 * leagueWeight(leagueOf.get(h.team) ?? ''), base = { 'Player of the Season': 1.5, 'Golden Boot': 1, 'Young Player of the Season': 1 }[h.title] ?? 0.75; add(h.pid, base * lw * half, label) }
-    else if (h.style === 'uefa') { const k = /Champions/.test(h.scope ?? '') ? 1 : /Europa/.test(h.scope ?? '') ? 0.5 : 0.3, base = { 'Player of the Competition': 2, 'Top scorer': 1.25 }[h.title] ?? 0.75; add(h.pid, base * k * half, label) }
+    else if (h.style === 'uefa') { const k = /Champions|\bEuro\b|World Cup/.test(h.scope ?? '') ? 1 : /Europa/.test(h.scope ?? '') ? 0.5 : 0.3, base = { 'Player of the Competition': 2, 'Top scorer': 1.25 }[h.title] ?? 0.75; add(h.pid, base * k * half, label) }
   }
   const b = awardsOf(e).ballon; [1, 2].forEach(i => b[i] && add(b[i].pid, 1.5, `Ballon d'Or ${i === 1 ? '2nd' : '3rd'}`))
   const out: AwardBoost = new Map()

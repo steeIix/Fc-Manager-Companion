@@ -19,17 +19,25 @@ function Crest({ id, e, world, size = 18 }: { id: number; e: SeasonEntry; world:
 
 export function Cups({ world, gameId, openClub }: { world: World; gameId?: string; openClub: (id: number) => void }) {
   const seasons = useSeasons(world, gameId)
-  const withCups = seasons.filter(s => cupsOf(s).length)
+  // A World Cup or Euro belongs to the season that ends the summer it's played (like the stats, see creditTournaments).
+  // It's shown there, from whichever save holds the most of it: often the next season's summer save.
+  const perSeason = useMemo(() => {
+    const start = (k: string) => parseInt(k), edOf = (s: SeasonEntry, id: number) => { const c = s.rec.comps.find(x => x.id === id); return c?.kind === 'international' ? editionOf(c.name, s.rec.asOf) : undefined }
+    const best = new Map<string, { cup: Cup; comp: Comp; asOf: number }>()   // `${edition}:${comp}`
+    for (const s of seasons) for (const c of cupsOf(s)) { const ed = edOf(s, c.comp); if (ed == null) continue
+      const k = ed + ':' + c.comp, o = best.get(k); if (!o || o.asOf < s.rec.asOf) best.set(k, { cup: c, comp: s.rec.comps.find(x => x.id === c.comp)!, asOf: s.rec.asOf }) }
+    return seasons.map(s => {
+      const own = cupsOf(s).filter(c => edOf(s, c.comp) == null).map(c => ({ cup: c, comp: s.rec.comps.find(x => x.id === c.comp) as Comp | undefined }))
+      const intl = [...best].filter(([k]) => +k.split(':')[0] === start(s.key) + 1).map(([k, v]) => ({ cup: v.cup, comp: { ...v.comp, name: `${v.comp.name} ${k.split(':')[0]}` } as Comp | undefined }))
+      return { e: s, list: [...own, ...intl] }
+    }).filter(x => x.list.length)
+  }, [seasons])
+  const withCups = perSeason.map(x => x.e)
   const [key, setKey] = useState(''), [sel, setSel] = useState(-1)
-  const e = withCups.find(s => s.key === key) ?? withCups[withCups.length - 1]
-  const cups = e ? cupsOf(e) : []
-  const comps = useMemo(() => {
-    const byId = new Map<number, Comp>(e?.rec.comps.map(c => [c.id, c]) ?? [])
-    // World Cup / Euro stay in the save until the next edition: name the edition.
-    const label = (c: Comp): Comp => c.kind === 'international' && e && editionOf(c.name, e.rec.asOf) ? { ...c, name: `${c.name} ${editionOf(c.name, e.rec.asOf)}` } : c
-    return cups.map(c => ({ cup: c, comp: label(byId.get(c.comp) ?? { id: c.comp, name: `Competition ${c.comp}`, kind: 'cup' }) }))
-      .filter(x => !/Friendl/i.test(x.comp.name))
-  }, [e, cups])
+  const cur0 = perSeason.find(x => x.e.key === key) ?? perSeason[perSeason.length - 1]
+  const e = cur0?.e
+  const comps = useMemo(() => (cur0?.list ?? []).map(x => ({ cup: x.cup, comp: x.comp ?? { id: x.cup.comp, name: `Competition ${x.cup.comp}`, kind: 'cup' } as Comp }))
+    .filter(x => !/Friendl/i.test(x.comp.name)), [cur0])
   if (!e) return <><h1>Cups & Europe</h1><p className="sub">No cup data yet. FC 27 saves from this version on carry every cup's tables and knockout rounds; open or re-read an FC 27 save.</p></>
   const groupOf = (c: Comp) => c.kind === 'continental' ? (/^UEFA /.test(c.name) ? 'Europe' : 'Other continents') : c.kind === 'international' ? 'International' : c.nation ?? 'Other cups'
   const groups = new Map<string, typeof comps>(); for (const x of comps) { const g = groupOf(x.comp); (groups.get(g) ?? groups.set(g, []).get(g)!).push(x) }

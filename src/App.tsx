@@ -236,7 +236,8 @@ export default function App() {
         if (dropped.length) notes.push(`Saved as ${s.seasonKey}. Replaced the earlier save of that season.`)
         // FC 27 wipes club stats in late June: a summer save no longer holds the season that just ended.
         const m = w.career.asOf.getUTCMonth(), clubStats = w.players.some(p => p.seasonStats?.some(x => w.competitions.get(x.comp)?.kind !== 'international'))
-        if (w.version === 27 && !clubStats && m >= 5 && m <= 7) { const y = w.career.asOf.getUTCFullYear(); notes.push(`This save is from ${fmtDate(w.career.asOf)}, after FC 27 cleared last season's club stats, so ${y - 1}/${String(y).slice(2)} can't be recorded from it. For each season, keep a save from mid-June: after the Champions League final, before the stats are cleared.`) }
+        if (w.version === 27 && !clubStats && m >= 5 && m <= 7) { const y = w.career.asOf.getUTCFullYear(); const intl = [...new Set(w.players.flatMap(p => (p.seasonStats ?? []).map(x => w.competitions.get(x.comp)).filter(c => c?.kind === 'international' && editionOf(c.name, w.career.asOf.getTime()) === y).map(c => `${c!.name} ${y}`)))]
+          notes.push(`This save is from ${fmtDate(w.career.asOf)}, after FC 27 cleared last season's club stats, so ${y - 1}/${String(y).slice(2)}'s club stats can't be recorded from it${intl.length ? `. Its ${intl.join(' and ')} stats, tables and final are read, though, and added to ${y - 1}/${String(y).slice(2)} (Seasons & awards, Cups & Europe, the Ballon d'Or)` : ''}. For each season, keep a save from mid-June: after the Champions League final, before the stats are cleared.`) }
         if (notes.length) setNotice(notes.join(' ')) }
       const home: View = w.career.mode === 'player' && w.career.me ? { kind: 'me' } : w.career.club ? { kind: 'my' } : { kind: 'leagues' }
       // A reopened tab goes back to the screen in its address; a freshly opened save starts at home.
@@ -804,6 +805,11 @@ function inThisSeason(world: World, comp: number) {
   const ed = editionOf(c.name, world.career.asOf.getTime()), start = parseInt(seasonKeyOf(world))
   return ed != null && ed === start + 1
 }
+/** A World Cup / Euro played this summer, before the new season: it belongs to the season that just ended. */
+function inLastSeason(world: World, comp: number) {
+  const c = world.competitions.get(comp); if (c?.kind !== 'international') return false
+  return editionOf(c.name, world.career.asOf.getTime()) === parseInt(seasonKeyOf(world))
+}
 function seasonTotals(p: Player, world: World, kinds: string[] = ['league', 'cup', 'continental']) {
   const rows = (p.seasonStats ?? []).filter(s => kinds.includes(world.competitions.get(s.comp)?.kind ?? 'cup') && inThisSeason(world, s.comp))
   const apps = rows.reduce((a, s) => a + s.apps, 0), rated = rows.reduce((a, s) => a + s.rated, 0), rsum = rows.reduce((a, s) => a + s.rsum, 0)
@@ -820,7 +826,7 @@ function SeasonStats({ p, world }: { p: Player; world: World }) {
     <table className="tbl ss"><thead><tr><th>Competition</th><th className="num">Apps</th><th className="num">Goals</th><th className="num">Assists</th><th className="num">CS</th><th className="num" title="Yellow / red cards">Cards</th><th className="num">Avg</th></tr></thead>
       <tbody>{rows.map(s => { const c = world.competitions.get(s.comp), team = world.teamById.get(s.team)
         const earlier = !inThisSeason(world, s.comp)
-        return <tr key={s.comp + ':' + s.team} className={earlier ? 'earlier' : ''} title={earlier ? 'Played before this season; kept in the save until the next edition' : undefined}><td>{c?.name ?? `Competition ${s.comp}`}{c?.kind === 'international' && editionOf(c.name, world.career.asOf.getTime()) ? ` ${editionOf(c.name, world.career.asOf.getTime())}` : ''}{team && team.id !== p.teamId ? <small className="sub-nation">{team.name}{earlier ? ' · earlier tournament, not in totals' : ''}</small> : null}</td><td className="num">{s.apps}</td><td className="num"><b>{s.goals}</b></td><td className="num">{s.assists}</td><td className="num">{s.cs}</td><td className="num dim">{s.yellows}{s.reds ? ` / ${s.reds}` : ''}</td><td className="num"><span className={'rr ' + tone(s.avg)}>{s.avg != null ? s.avg.toFixed(2) : '–'}</span></td></tr> })}</tbody>
+        return <tr key={s.comp + ':' + s.team} className={earlier ? 'earlier' : ''} title={earlier ? (inLastSeason(world, s.comp) ? 'Played this summer, so it counts for the season that just ended (in Seasons & awards, Cups and the Ballon d\'Or)' : 'Played before this season; kept in the save until the next edition') : undefined}><td>{c?.name ?? `Competition ${s.comp}`}{c?.kind === 'international' && editionOf(c.name, world.career.asOf.getTime()) ? ` ${editionOf(c.name, world.career.asOf.getTime())}` : ''}{team && team.id !== p.teamId ? <small className="sub-nation">{team.name}{earlier ? (inLastSeason(world, s.comp) ? ` · counts for ${parseInt(seasonKeyOf(world)) - 1}/${String(parseInt(seasonKeyOf(world))).slice(2)}, the season that ended that summer` : ' · earlier tournament, not in totals') : ''}</small> : null}</td><td className="num">{s.apps}</td><td className="num"><b>{s.goals}</b></td><td className="num">{s.assists}</td><td className="num">{s.cs}</td><td className="num dim">{s.yellows}{s.reds ? ` / ${s.reds}` : ''}</td><td className="num"><span className={'rr ' + tone(s.avg)}>{s.avg != null ? s.avg.toFixed(2) : '–'}</span></td></tr> })}</tbody>
       {rows.length > 1 && <tfoot>{([['Club total', club], ...(all.apps !== club.apps ? [['All competitions (club + country)', all]] : [])] as [string, typeof club][]).map(([l, x]) => <tr key={l}><td>{l}</td><td className="num">{x.apps}</td><td className="num"><b>{x.goals}</b></td><td className="num">{x.assists}</td><td className="num">{x.cs}</td><td className="num dim">{x.yellows}{x.reds ? ` / ${x.reds}` : ''}</td><td className="num"><span className={'rr ' + tone(x.avg)}>{x.avg != null ? x.avg.toFixed(2) : '–'}</span></td></tr>)}</tfoot>}
     </table></div>
 }
