@@ -4,6 +4,7 @@ import { posGroup, fmtDate, type Player, type World } from './model'
 import { allSnapshots, keyOf } from './snapshots'
 import { avgOf, computeAwards, creditTournaments, BALLON, CUP_BONUS, LEAGUE_STRENGTH, leagueWeight, isCalendarLeague, calendarYear, recFromWorld, rowsOf, seasonKeyOf, shownAvg, tableOf, zoneOf, ZONE_LABEL, type Person, type Ranked, type SeasonAwards, type SeasonRec, type TeamRanked, type Zone, type CupAwards } from './season'
 import { Logo } from './Logo'
+import { lockFor, setLock, useLocks } from './locks'
 import { unpackCups, played, type Cup } from './fc27comps'
 import { seasonHonours, AwardBadge, AwardChip } from './Honours'
 
@@ -33,7 +34,22 @@ export function finalStatus(e: SeasonEntry, comp: number): 'played' | 'pending' 
   if (e.rec.finals.some(f => f.comp === comp)) return 'played'
   const c = cupsOf(e).find(x => x.comp === comp); return c ? 'pending' : 'none'
 }
-export const awardsOf = (e: SeasonEntry) => { let a = awardCache.get(e.rec); if (!a) awardCache.set(e.rec, a = computeAwards(e.rec, e.people)); return a }
+const lockedCache = new WeakMap<SeasonAwards, Map<string, SeasonAwards>>()
+/** A season's awards; a podium you've locked in replaces the computed top of the Ballon d'Or. */
+export const awardsOf = (e: SeasonEntry): SeasonAwards => {
+  let a = awardCache.get(e.rec); if (!a) awardCache.set(e.rec, a = computeAwards(e.rec, e.people))
+  const lk = lockFor(e.key); if (!lk?.length) return a
+  const sig = lk.join(','), m = lockedCache.get(a) ?? lockedCache.set(a, new Map()).get(a)!
+  let out = m.get(sig)
+  if (!out) {
+    const base = a
+    const top: Ranked[] = lk.map(pid => { const r = base.ballon.find(b => b.pid === pid)
+      return { ...(r ?? { pid, team: e.people.get(pid)?.team ?? -1, score: 0, value: '–', detail: [] }), locked: true } })
+    out = { ...base, ballon: [...top, ...base.ballon.filter(b => !lk.includes(b.pid))], ballonLocked: true }
+    m.set(sig, out)
+  }
+  return out
+}
 
 const Pos = ({ p }: { p: string }) => <span className={'pos ' + posGroup(p).toLowerCase()}>{p}</span>
 function TeamCell({ id, e, world, size = 20 }: { id: number; e: SeasonEntry; world: World; size?: number }) {
@@ -52,6 +68,7 @@ const done = (e: SeasonEntry) => {
 
 export function Seasons({ world, gameId, pick, openClub }: { world: World; gameId?: string; pick: (p: Player) => void; openClub: (id: number) => void }) {
   const seasons = useSeasons(world, gameId)
+  useLocks()   // re-render when a Ballon d'Or podium is locked or unlocked
   const [key, setKey] = useState('')
   const [tab, setTab] = useState<'tables' | 'awards' | 'europe' | 'ballon' | 'fame'>('tables')
   const e = seasons.find(s => s.key === key) ?? seasons[seasons.length - 1]
@@ -210,13 +227,44 @@ function TeamBoard({ title, list, e, world, coach }: { title: string; list: Team
     {w.detail.length > 0 && <p className="dim small">{w.detail.join(' · ')}</p>}
     <ol start={2}>{rest.slice(0, 4).map(r => <li key={r.team}><span>{coach ? r.manager : e.teams.get(r.team)?.name ?? world.teamById.get(r.team)?.name}<small>{coach ? e.teams.get(r.team)?.name ?? world.teamById.get(r.team)?.name : r.value}</small></span><b>{r.score.toFixed(0)}</b></li>)}</ol></>}</div>
 }
+/** Set the Ballon d'Or podium yourself: pick 1st (and optionally 2nd and 3rd) from the race or any player, then lock it in. */
+function BallonEditor({ e, a, close }: { e: SeasonEntry; a: SeasonAwards; close: () => void }) {
+  const cur = a.ballonLocked ? a.ballon.filter(b => b.locked).map(b => b.pid) : a.ballon.slice(0, 3).map(b => b.pid)
+  const [pod, setPod] = useState<(number | undefined)[]>([cur[0], cur[1], cur[2]])
+  const [q, setQ] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const race = a.ballon.slice(0, 30).map(b => b.pid)
+  const extra = pod.filter((p): p is number => p != null && !race.includes(p))
+  const found = q.trim().length >= 2 ? [...e.people].filter(([, p]) => p.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 8) : []
+  const pts = (pid: number) => a.ballon.find(b => b.pid === pid)?.value
+  const label = (pid: number) => `${pName(e, pid)}${e.teams.get(e.people.get(pid)?.team ?? -1) ? ` · ${e.teams.get(e.people.get(pid)!.team!)!.name}` : ''}${pts(pid) && pts(pid) !== '–' ? ` (${pts(pid)} pts)` : ''}`
+  const setSlot = (i: number, pid: number | undefined) => setPod(o => { const n = o.slice(); n[i] = pid; return n.map((x, k) => k !== i && x === pid ? undefined : x) })
+  const lock = async () => { setBusy(true); setErr('')
+    try { await setLock(e.key, pod.filter((p): p is number => p != null)); close() } catch (x: any) { setErr(x.message || String(x)) } setBusy(false) }
+  return <div className="ballon-edit">
+    <p className="small">Choose the podium for {e.key}. Once locked in, it's the result everywhere: this page, the Hall of fame, player honours and the Sim desk.</p>
+    {['Ballon d\'Or', '2nd', '3rd'].map((t, i) => <label key={i} className="be-slot"><span>{t}</span>
+      <select value={pod[i] ?? ''} onChange={ev => setSlot(i, ev.target.value ? +ev.target.value : undefined)}>
+        <option value="">{i === 0 ? 'Choose a player' : 'Not set'}</option>
+        {[...race, ...extra].map(pid => <option key={pid} value={pid}>{label(pid)}</option>)}
+      </select></label>)}
+    <div className="be-search"><input placeholder="Someone not in the top 30? Search by name" value={q} onChange={ev => setQ(ev.target.value)} />
+      {found.length > 0 && <ul>{found.map(([pid]) => <li key={pid}>{label(pid)} {[0, 1, 2].map(i => <button key={i} className="link-btn" onClick={() => { setSlot(i, pid); setQ('') }}>{i === 0 ? 'as winner' : i === 1 ? '2nd' : '3rd'}</button>)}</li>)}</ul>}</div>
+    {err && <p className="err small">{err}</p>}
+    <div className="bar"><button className="btn primary" disabled={busy || pod[0] == null} onClick={lock}>Lock in</button><button className="btn" onClick={close}>Cancel</button>
+      {a.ballonLocked && <button className="link-btn be-reset" onClick={async () => { await setLock(e.key, null); close() }}>Back to the calculated result</button>}</div>
+  </div>
+}
+
 function Ballon({ e, world, pick }: { e: SeasonEntry; world: World; pick: (pid: number) => void }) {
-  const a = awardsOf(e), [open, setOpen] = useState<number | null>(null)
+  useLocks()
+  const a = awardsOf(e), [open, setOpen] = useState<number | null>(null), [editing, setEditing] = useState(false)
   if (!a.ballon.length) return <div className="gold-theme"><p>No player stats in this season's save yet.</p></div>
   const ucl = e.rec.comps.find(c => c.name === 'UEFA Champions League'), pending = ucl && finalStatus(e, ucl.id) === 'pending'
   return <div className="gold-theme"><div className="ballon-layout">
-    <section className="ballon-list"><span className="arch-kicker">{e.key}</span><h2>Ballon d'Or {e.live && !done(e) ? '· the race' : ''}</h2>
-      {pending && <p className="gold-note">The Champions League final isn't in this save yet, so its +{BALLON.ucl} isn't awarded. A save from after the final will add it.</p>}
+    <section className="ballon-list"><span className="arch-kicker">{e.key}</span><h2 className="ballon-h">Ballon d'Or {e.live && !done(e) && !a.ballonLocked ? '· the race' : ''}
+        {!editing && <button className="ballon-edit-btn" title="Set the winners yourself" onClick={() => setEditing(true)}>✎ Edit</button>}</h2>
+      {editing && <BallonEditor e={e} a={a} close={() => setEditing(false)} />}
+      {pending && !a.ballonLocked && <p className="gold-note">The Champions League final isn't in this save yet, so its +{BALLON.ucl} isn't awarded. A save from after the final will add it.</p>}
       <details className="gold-how"><summary>How it's scored</summary>
         <p>Based on the KIARIKA Career Mode Overhaul bonuses, reworked so individual seasons in big leagues count most, the Champions League stands out, and trophies count when he was key to winning them. League bonuses are multiplied by the league's strength and reputation:</p>
         <p className="strength">{LEAGUE_STRENGTH.map(([, w, label]) => <span key={label}><b>×{w}</b> {label}</span>)}<span><b>×0.22</b> other top flights</span></p>
@@ -265,7 +313,7 @@ function Fame({ seasons, world, pick }: { seasons: SeasonEntry[]; world: World; 
     <div className="fame-seasons">{rows.map(({ e, a }) => <section key={e.key} className="fame-season">
       <header><b>{e.key}</b>{e.live && !done(e) ? <span className="dim"> · so far</span> : null}</header>
       <div className="fame-grid">
-        <PlayerTile e={e} label="Ballon d'Or" r={a.ballon[0]} v={`${a.ballon[0]?.value} pts`} gold />
+        <PlayerTile e={e} label="Ballon d'Or" r={a.ballon[0]} v={a.ballon[0]?.value && a.ballon[0].value !== '–' ? `${a.ballon[0].value} pts` : ''} gold />
         <PlayerTile e={e} label="Kopa Trophy" r={a.kopa[0]} v={`${a.kopa[0]?.value} pts`} />
         <PlayerTile e={e} label="Yashin Trophy" r={a.yashin[0]} v={a.yashin[0]?.value.split(' ·')[0]} />
         <PlayerTile e={e} label="Gerd Müller Trophy" r={a.muller[0]} v={`${a.muller[0]?.value} goals`} />

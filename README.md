@@ -611,3 +611,21 @@ A save from after a summer World Cup or Euro (for example 17 July 2028, with Eur
 - **Goals and assists:** those at a World Cup or Euro count ×1.5, the same as the Champions League. Qualifiers count ×0.5.
 - **On the Chelsea 2027/28 save with Euro 2028:** Fermín 100 → 132, Yamal 103 → 122. Esposito gets the Italy finalist bonus.
 - **"How it's scored" panel:** lists the new values.
+
+## Set and lock the Ballon d'Or (v66)
+
+- **Setting the winners:** on Seasons & awards → Ballon d'Or & trophies, click **Set the winners**. Pick the winner and, optionally, 2nd and 3rd, either from the top 30 or by searching any player. Then click **Lock in**.
+- **Where it's saved:** locks are stored on the game (`Game.ballonLocks`, per season key), so they survive reloads and travel with Export game. `saveGame` keeps stored locks when an older copy of the game is saved, and `exportGame` reads the stored game.
+- **Where it applies:** `awardsOf` puts the locked podium at the top of the Ballon d'Or list, marked 🔒 and showing their computed points. That carries through to:
+  - the Hall of fame
+  - player honours and search chips
+  - the Sim desk's award bonus (Ballon d'Or +3, 2nd/3rd +1.5)
+
+  A locked winner counts as awarded even mid-season.
+- **Changing it:** **Change** edits the podium and **Unlock** goes back to the computed ranking. Locks live in `src/locks.ts`, which uses a small external store so every view refreshes.
+
+## Ballon d'Or edit, low-key (v67)
+
+- **Edit button:** a small "✎ Edit" button next to the Ballon d'Or heading replaces the "Set the winners" button and the lock banner.
+- **No lock markers:** a locked podium now looks like a normal result. There's no 🔒 in the list and no "locked in" label in the Hall of fame or honours; they show the winner's points as usual.
+- **Undoing it:** the editor has "Back to the calculated result" to undo a lock.

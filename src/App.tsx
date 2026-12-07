@@ -8,6 +8,7 @@ import { Rankings } from './Rankings'
 import { Seasons, useSeasons, ClubSeasonReview, ClubHistory } from './Seasons'
 import { Cups } from './Cups'
 import { Advisor } from './Advisor'
+import { loadLocks } from './locks'
 import { HonoursCtx, HonoursProvider, AwardBadge, AwardChip, type Honour } from './Honours'
 import { seasonKeyOf, editionOf } from './season'
 import { buildInWorker } from './loader'
@@ -145,6 +146,8 @@ function forgetOpen() { try { localStorage.removeItem(OPEN_KEY) } catch {} }
 export default function App() {
   const loadingFile = useRef(false)
   const [game, setGame] = useState<Game | null>(null)
+  // Locked Ballon d'Or podiums belong to the game that's open.
+  useEffect(() => { loadLocks(game?.id) }, [game?.id])
   const themeCtl = useTheme()
   const fromHash = useRef(hashToView(location.hash))
   const [reopening, setReopening] = useState(() => !!recallOpen())

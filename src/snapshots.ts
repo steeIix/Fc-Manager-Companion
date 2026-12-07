@@ -14,7 +14,7 @@ export interface Snapshot {
   events?: { p: number; f: number; t: number; d: number; k: string }[]; order?: number; history?: HistoryFinish[]; id: string; gameId?: string; label: string; fileName: string; savedAt: number; asOf: number; season: number; manager: string; clubId: number; club: string; players: PSnap[]; teams: TSnap[] }
 export type SnapMeta = Omit<Snapshot, 'players' | 'teams'> & { playerCount: number }
 export interface HistoryFinish { season: number; team: number; league: number; position: number; completed: boolean }
-export interface Game { historyPositions?: Record<string, number>; id: string; name: string; createdAt: number; shortlist: number[] }
+export interface Game { historyPositions?: Record<string, number>; /** Ballon d'Or podiums you've set and locked, per season key (1st, 2nd, 3rd player IDs). */ ballonLocks?: Record<string, number[]>; id: string; name: string; createdAt: number; shortlist: number[] }
 export interface SavedFile { id: string; gameId: string; name: string; data: ArrayBuffer }
 const DB = 'fc26-companion'
 export function openDB(): Promise<IDBDatabase> {
@@ -95,7 +95,12 @@ export function snapPlayer(s: Snapshot, id: number) { let m = playerMaps.get(s);
 export async function listSnapshots(gameId = 'legacy'): Promise<SnapMeta[]> { return (await allSnapshots(gameId)).map(({ players, teams, ...m }) => ({ ...m, playerCount: players.length })) }
 export async function renameSnapshot(id: string, label: string) { const s = await getSnapshot(id); if (s) await saveSnapshot({ ...s, label }) }
 export const listGames = () => tx<Game[]>('games', 'readonly', s => s.getAll())
-export const saveGame = (g: Game) => tx('games', 'readwrite', s => s.put(g))
+const putGame = (g: Game) => tx('games', 'readwrite', s => s.put(g))
+/** Save a game. A copy that doesn't carry the locked Ballon d'Or podiums (an older copy held in the UI) keeps the stored ones. */
+export async function saveGame(g: Game) {
+  if (!('ballonLocks' in g)) { const old = (await listGames()).find(x => x.id === g.id); if (old?.ballonLocks) g = { ...g, ballonLocks: old.ballonLocks } }
+  return putGame(g)
+}
 export async function toggleTarget(gameId: string, id: number) {
   return transact(['games'], 'readwrite', t => {
     const s = t.objectStore('games'), r = s.get(gameId)
@@ -104,6 +109,7 @@ export async function toggleTarget(gameId: string, id: number) {
   })
 }
 export async function exportGame(game: Game) {
+  game = (await listGames()).find(x => x.id === game.id) ?? game   // the stored copy, with everything locked in
   const snapshots = await allSnapshots(game.id)
   const files = (await Promise.all(snapshots.map(s => getSavedFile(s.id)))).filter((f): f is SavedFile => !!f)
   const encoded = await Promise.all(files.map(f => new Promise<{ id: string; name: string; data: string }>((resolve, reject) => {

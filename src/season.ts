@@ -87,12 +87,12 @@ export function zoneOf(leagueName: string, pos: number, size: number): Zone | nu
 }
 
 // ---- Awards
-export interface Ranked { pid: number; team: number; score: number; value: string; detail?: string[] }
+export interface Ranked { pid: number; team: number; score: number; value: string; detail?: string[]; /** set by you and locked in (Ballon d'Or) */ locked?: boolean }
 export interface TeamRanked { team: number; score: number; value: string; detail: string[]; manager?: string }
 export interface LeagueAwards { comp: Competition; leagueId: number; champion?: number; finished: boolean; pots: Ranked[]; boot: Ranked[]; playmaker: Ranked[]; glove: Ranked[]; young: Ranked[] }
 /** Award races for a European competition (and the other continental cups with player stats). */
 export interface CupAwards { comp: Competition; final?: Final; best: Ranked[]; boot: Ranked[]; playmaker: Ranked[]; glove: Ranked[]; young: Ranked[] }
-export interface SeasonAwards { europe: CupAwards[]; leagues: LeagueAwards[]; ballon: Ranked[]; kopa: Ranked[]; yashin: Ranked[]; muller: Ranked[]; cruyff: TeamRanked[]; club: TeamRanked[]; uclWinner?: number }
+export interface SeasonAwards { europe: CupAwards[]; leagues: LeagueAwards[]; ballon: Ranked[]; kopa: Ranked[]; yashin: Ranked[]; muller: Ranked[]; cruyff: TeamRanked[]; club: TeamRanked[]; uclWinner?: number; /** the podium was set and locked in by you */ ballonLocked?: boolean }
 
 /** Kiarika Career Mode Overhaul (FC 27 v1.2) Ballon d'Or bonuses. */
 /**

@@ -3,6 +3,7 @@ import { createContext, useMemo } from 'react'
 import type { World } from './model'
 import { awardsOf, useSeasons, seasonDone, type SeasonEntry } from './Seasons'
 import { rowsOf, tableOf } from './season'
+import { useLocks, locksVersion } from './locks'
 
 export type HonourStyle = 'gold' | 'uefa' | 'league' | 'trophy' | 'silver'
 export interface Honour {
@@ -20,7 +21,7 @@ export function seasonHonours(e: SeasonEntry): { list: Honour[]; teamComp: Map<H
   const a = awardsOf(e), list: Honour[] = [], teamComp = new Map<Honour, number | undefined>(), live = e.live && !seasonDone(e)
   const ind = (r: { pid: number; team: number; value: string } | undefined, title: string, style: HonourStyle, rank: number, pending: boolean, scope?: string, value?: string) => {
     if (r) list.push({ season: e.key, title, scope, style, value: value ?? r.value, pending, pid: r.pid, team: r.team, rank }) }
-  ind(a.ballon[0], "Ballon d'Or", 'gold', 100, live, undefined, `${a.ballon[0]?.value} pts`)
+  ind(a.ballon[0], "Ballon d'Or", 'gold', 100, live && !a.ballonLocked, undefined, a.ballon[0]?.value && a.ballon[0].value !== '–' ? `${a.ballon[0].value} pts` : '')
   ind(a.kopa[0], 'Kopa Trophy', 'gold', 82, live, undefined, `${a.kopa[0]?.value} pts`)
   ind(a.yashin[0], 'Yashin Trophy', 'gold', 82, live, undefined, a.yashin[0]?.value.split(' ·')[0])
   ind(a.muller[0], 'Gerd Müller Trophy', 'gold', 80, live, undefined, `${a.muller[0]?.value} goals`)
@@ -53,10 +54,11 @@ export function seasonHonours(e: SeasonEntry): { list: Honour[]; teamComp: Map<H
   return { list, teamComp }
 }
 
-const cache = new WeakMap<SeasonEntry[], Map<number, Honour[]>>()
+const cache = new WeakMap<SeasonEntry[], { v: number; m: Map<number, Honour[]> }>()
 /** Per player: individual awards, plus team trophies he played a part in (appeared in that competition for that club). */
 export function honoursByPlayer(seasons: SeasonEntry[]): Map<number, Honour[]> {
-  let m = cache.get(seasons); if (m) return m
+  const hit = cache.get(seasons); if (hit && hit.v === locksVersion()) return hit.m
+  let m: Map<number, Honour[]>
   m = new Map(); const add = (pid: number, h: Honour) => { const l = m!.get(pid); l ? l.push(h) : m!.set(pid, [h]) }
   for (const e of seasons) {
     const { list, teamComp } = seasonHonours(e), rows = rowsOf(e.rec)
@@ -68,12 +70,12 @@ export function honoursByPlayer(seasons: SeasonEntry[]): Map<number, Honour[]> {
     }
   }
   for (const l of m.values()) l.sort((a, b) => b.season.localeCompare(a.season) || Number(a.pending) - Number(b.pending) || b.rank - a.rank)
-  cache.set(seasons, m); return m
+  cache.set(seasons, { v: locksVersion(), m }); return m
 }
 export const HonoursCtx = createContext<Map<number, Honour[]>>(new Map())
 export function useHonours(world: World, gameId?: string) {
-  const seasons = useSeasons(world, gameId)
-  return useMemo(() => honoursByPlayer(seasons), [seasons])
+  const seasons = useSeasons(world, gameId), lv = useLocks()
+  return useMemo(() => { void lv; return honoursByPlayer(seasons) }, [seasons, lv])
 }
 
 /** A compact styled award: one line, coloured by kind (black and gold for the Ballon d'Or family, navy for Europe, gold plate for trophies). */

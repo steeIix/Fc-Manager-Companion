@@ -7,6 +7,7 @@ import { leagueWeight, tableOf } from './season'
 import { seasonLines, verdictOf, contextOf, ratingSuggestions, transferSuggestions, luaScript, transferLua, money, UCL_STAGE,
   type AwardBoost, type Contract, type Dest, type RatingSuggestion, type TransferKind, type TransferSuggestion, type UclRecord } from './advisor'
 import { Logo } from './Logo'
+import { useLocks } from './locks'
 
 const Pos = ({ p }: { p: string }) => <span className={'pos ' + posGroup(p).toLowerCase()}>{p}</span>
 
@@ -63,12 +64,14 @@ export function Advisor({ world, gameId, pick, openClub }: { world: World; gameI
   // Default: the most recent season that's finished. Mid-season, that's last season, until a save from after the UCL final arrives.
   const auto = [...withStats].reverse().find(s => over.get(s.key)) ?? withStats[withStats.length - 1]
   const sel = withStats.find(s => s.key === chosen) ?? auto
+  const lv = useLocks()
   const data = useMemo(() => {
+    void lv
     if (!sel) return null
     const upTo = withStats.filter(s => s.key <= sel.key), ctx = contextOf(sel)
     const lines = seasonLines(upTo), verdicts = new Map([...lines].map(([pid, l]) => [pid, verdictOf(pid, l)]))
     return { verdicts, ctx, ucl: uclRecord(upTo), ratings: ratingSuggestions(world, verdicts, ctx, awardBoost(sel)), used: upTo.map(s => s.key) }
-  }, [withStats, sel, world])
+  }, [withStats, sel, world, lv])
   // Rating choices live here so the transfer ideas can be read after them.
   const [rs, setRs] = useState<RateState | null>(null)
   const rate: RateState | null = !data || !sel ? null : rs && rs.key === sel.key ? rs : defaultRate(sel.key, data.ratings)
