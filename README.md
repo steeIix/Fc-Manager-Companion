@@ -629,3 +629,80 @@ A save from after a summer World Cup or Euro (for example 17 July 2028, with Eur
 - **Edit button:** a small "✎ Edit" button next to the Ballon d'Or heading replaces the "Set the winners" button and the lock banner.
 - **No lock markers:** a locked podium now looks like a normal result. There's no 🔒 in the list and no "locked in" label in the Hall of fame or honours; they show the winner's points as usual.
 - **Undoing it:** the editor has "Back to the calculated result" to undo a lock.
+
+## Ballon d'Or: the Champions League counts most (v68)
+
+The Champions League now outweighs any domestic award, and domestic awards are smaller:
+
+| | Before | Now |
+|---|---|---|
+| Champions League winner (× key player) | 35 | **60** |
+| Champions League beaten finalist (× key player) | 0 | **21** |
+| Champions League top scorer | 20 | **35** |
+| Champions League best player | 15 | **35** |
+| League title (× strength × key player) | 25 | 20 |
+| League Golden Boot (× strength) | 35 | 25 |
+| League Player of the Season (× strength) | 35 | 25 |
+| League most assists (× strength) | 30 | **12** |
+
+- **Example:** Bruno Fernandes (PL title, Player of the Season, most assists, FA Cup) drops from 203 to about 170. Vini Jr. (UCL winner and top scorer, 31 G 20 A) rises from 166 to about 206.
+- **Order of the big prizes:** World Cup 70 > Champions League 60 > Euro 55.
+
+## Ballon d'Or rebuilt competition by competition (v69)
+
+`computeAwards` now scores the Ballon d'Or one stat line (competition) at a time:
+
+- **Production:** 1.5 per goal, 1.2 per assist, plus 1 per game per rating point above 6.9 (only with 3+ rated games; averages clipped to 5–9.3). Clean sheets add 1 each for keepers and 0.4 for defenders.
+- **× size of the competition** (`rowWeight`):
+  - International: World Cup 1.7, Euro 1.5, qualifiers 0.4.
+  - European: Champions League 1.6, Europa League 0.7, Conference League 0.4.
+  - Leagues: × their strength.
+  - Domestic cups: major cup 0.45, league cup 0.25, super cups 0.15, each × the league's strength.
+- **× how far his team went** (`success`):
+  - League: 1st ×1.3, 2nd ×1.12, 3rd–4th ×1, 5th–7th ×0.9, lower ×0.8.
+  - Cups and tournaments: won ×1.35, final ×1.2, semi-finals ×1.1, quarter-finals ×1, last 16 ×0.92, earlier ×0.85. Rounds come from the cup structure (`unpackCups`) and the finals.
+- **Trophies** (× key player): Champions League 40 (finalist 30%), World Cup 50, Euro 40, league title 15 × strength, domestic and European cups as before.
+- **Individual awards, now small:**
+  - Champions League top scorer and best player +15 each; World Cup / Euro the same.
+  - League Player of the Season 12, Golden Boot 10, most assists 5, × strength.
+- **League strength:** LaLiga is now ×0.95 (was 0.85).
+- **Ballon breakdown:** each player's row lists his top competitions with their sums, e.g. "Champions League: 13 G, 7 A, 8.61 in 14 · won it ×1.35 · weight ×1.6 → +112".
+- **Yashin Trophy:** counts only trophy lines as titles.
+- **Results on the UNITEDNISTELROOY game:**
+  - 2026/27: Mbappé 232 (49 goals, 3rd in LaLiga, UCL semis), ahead of Akliouche 168 and Álvarez 166.
+  - 2027/28: Vini Jr. 244 (UCL winner and top scorer), ahead of Diomande 178, Gordon 165 and Bruno 159.
+
+## Ballon d'Or: winning counts once, defenders count properly (v70)
+
+- **Winning counts once.** The "how far" multiplier no longer includes the win itself:
+  - League champions and runners-up both get ×1.12.
+  - Cup and tournament winners and beaten finalists both get ×1.2.
+  - The win is counted once, as the trophy bonus (× key-player factor).
+- **Clean sheets and defending:**
+  - Defenders get 3.5 per clean sheet (was 0.4), keepers 2.5, holding midfielders (CDM) 1.5.
+  - For defenders and CDMs the rating counts ×2 per game.
+- **Winners unchanged:** Mbappé still wins 2026/27, Vini Jr. 2027/28 (UNITEDNISTELROOY), and Rogers 2027/28 (UPTHECHELS).
+- **Defenders in the race:** an elite defender's season now lands in the top 5–10 (Hincapié 5th, Saliba 10th in 2027/28; Johnny Cardoso 8th for Chelsea). It can't overtake a standout forward season unless his own is exceptional.
+
+## Ballon d'Or: winning through the multiplier only (v71)
+
+- **No trophy bonuses.** The separate bonuses (league title, Champions League, cups, World Cup / Euro) are gone.
+- **Winning is in the multiplier.** The "how far his team went" multiplier includes the win again: league champions ×1.3, 2nd ×1.12; cup winners ×1.35, finalists ×1.2. Winning is counted once, in proportion to what he did in that competition.
+- **Results:**
+  - Winners unchanged: Mbappé 218 (2026/27), Vini Jr. 204 (2027/28), Rogers 209 (Chelsea 2027/28).
+  - Squad players on winning teams drop (Dembélé 12th, Diomande 6th).
+  - Defenders hold their places (Hincapié 3rd, Saliba 10th).
+- **Other effects:**
+  - The Yashin Trophy counts titles from the "champions / won it" lines.
+  - The "How it's scored" panel no longer mentions the key-player factor.
+
+## Ballon d'Or: success scaled per competition (v72)
+
+- **Formula:** the "how far his team went" multiplier is scaled by the competition: `1 + scale × (base − 1)` (`BALLON.successScale`).
+- **Scales:**
+  - World Cup 2, Champions League 1.75, Euro 1.6, other continental tournaments 1.2, qualifiers 0.3.
+  - Leagues 0.5 + 0.7 × strength (Premier League 1.2, LaLiga 1.17, Serie A / Bundesliga 1.03, Ligue 1 0.96, Portugal / Netherlands 0.82).
+  - Europa League 0.8, Conference League 0.5.
+  - Major domestic cups 0.6 and league cups 0.35, each × (0.5 + 0.5 × league strength). Super cups 0.15.
+- **Example multipliers:** winning the World Cup ×1.7, the Champions League ×1.61, the Premier League ×1.36, the Copa del Rey ×1.2, the Carabao Cup ×1.12. A Champions League league-phase exit is ×0.74.
+- **Winners unchanged:** Mbappé 222, Vini Jr. 227 (his UCL run is now +134), Rogers 228.
