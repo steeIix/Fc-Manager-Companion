@@ -13,7 +13,7 @@ const Pos = ({ p }: { p: string }) => <span className={'pos ' + posGroup(p).toLo
 
 /** Is this season over? Every tracked league has played all its games and the Champions League final (if there is one) is done.
  *  A season with a later one stored after it is over by definition, whatever date its save was taken. */
-function concluded(e: SeasonEntry, later: boolean): boolean {
+export function concluded(e: SeasonEntry, later: boolean): boolean {
   if (later) return true
   const tracked = e.rec.comps.filter(c => c.kind === 'league' && c.leagueId != null && e.rec.tables.some(t => t.league === c.leagueId)).map(c => c.leagueId!)
   const leaguesDone = tracked.length > 0 && tracked.every(l => { const r = tableOf(e.rec, l); return r.length > 0 && r.every(x => x.p === (r.length - 1) * 2) })

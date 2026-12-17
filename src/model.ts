@@ -68,7 +68,7 @@ export interface Player {
   joined: Date; joinedLabel: string; tenure: string; contractUntil: number; value: number; wage: number | null; onLoanFrom: string | null; loanEnd: string | null
   face: { PAC: number; SHO: number; PAS: number; DRI: number; DEF: number; PHY: number }
   gk: { DIV: number; HAN: number; KIC: number; REF: number; POS: number; SPD: number }
-  archetype: ArchetypeResult; roles: PlayerRole[]; rank: number; rankPos: number; rankLeague: number; classification: Classification; attrs: Record<string, number>; leagueApps: number; leagueGoals: number; form: number
+  /** PlayStyles bitmasks from the players table: trait1/2 = PlayStyles, icontrait1/2 = PlayStyles+ (same bits). */ ps: { t1: number; t2: number; i1: number; i2: number }; archetype: ArchetypeResult; roles: PlayerRole[]; rank: number; rankPos: number; rankLeague: number; classification: Classification; attrs: Record<string, number>; leagueApps: number; leagueGoals: number; form: number
 }
 export interface Team {
   isSpecial: boolean; isYouth: boolean; isFreeAgentPool: boolean   // icon / 5v5 / Look Book squads, academies, free-agent pools
@@ -264,7 +264,9 @@ export function buildWorld(t: Record<string, Row[]>, names: Names, nations: Reco
     }
     const gk = { DIV: r.gkdiving as number, HAN: r.gkhandling as number, KIC: r.gkkicking as number, REF: r.gkreflexes as number, POS: r.gkpositioning as number, SPD: Math.floor((r.acceleration as number) * .45 + (r.sprintspeed as number) * .55) }
     const attrs: Record<string, number> = {}; for (const k of ATTR_KEYS) attrs[k] = r[k] as number
+    const ps = { t1: (r.trait1 as number) ?? 0, t2: (r.trait2 as number) ?? 0, i1: (r.icontrait1 as number) ?? 0, i2: (r.icontrait2 as number) ?? 0 }
     const p: Player = {
+      ps,
       id, name, fullName: common ? (first || last ? `${first} ${last}`.trim() : common) : `${first} ${last}`.trim() || name, shortName, known, gender: r.gender as number, ovr, pot, age, birth: fmtDate(birth),
       nationality: r.nationality as number, nation: nations[String(r.nationality)] ?? `Nation ${r.nationality}`,
       pos, positions, foot: (r.preferredfoot as number) === 1 ? 'Right' : 'Left', skill: r.skillmoves as number, weak: r.weakfootabilitytypecode as number,

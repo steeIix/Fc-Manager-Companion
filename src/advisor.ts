@@ -409,7 +409,7 @@ export function transferSuggestions(world: World, verdicts: Map<number, Verdict>
   return picked.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.score - a.score)
 }
 
-const LUA_FIND = `-- Live Editor may number players one off from the save file: match by ID and overall (an ID one off only on an exact overall).
+export const LUA_FIND = `-- Live Editor may number players one off from the save file: match by ID and overall (an ID one off only on an exact overall).
 -- "after" is his overall once the suggested rating change is made, so this works before or after the rating script.
 local function scan(list)
   local players = LE.db:GetTable("players")

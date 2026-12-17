@@ -706,3 +706,52 @@ The Champions League now outweighs any domestic award, and domestic awards are s
   - Major domestic cups 0.6 and league cups 0.35, each × (0.5 + 0.5 × league strength). Super cups 0.15.
 - **Example multipliers:** winning the World Cup ×1.7, the Champions League ×1.61, the Premier League ×1.36, the Copa del Rey ×1.2, the Carabao Cup ×1.12. A Champions League league-phase exit is ×0.74.
 - **Winners unchanged:** Mbappé 222, Vini Jr. 227 (his UCL run is now +134), Rogers 228.
+
+## Dynamic PlayStyles (v73)
+
+A new tab (FC 27). Pick a season, then any player, and it suggests the PlayStyles and PlayStyles+ his season has earned or lost. You can set any of them yourself and get a Live Editor script.
+
+**Data**
+- **`Player.ps`:** the save's `trait1`/`trait2` (PlayStyles) and `icontrait1`/`icontrait2` (PlayStyles+), read in `model.ts`.
+- **Bits:**
+  - FC 27's 30 outfield PlayStyles are bits 0–29 of trait1: Finesse, Chip, Power, Dead Ball, Precision Header, Acrobatic, Low Driven, Gamechanger, Incisive, Pinged, Long Ball, Tiki Taka, Whipped, Inventive, Jockey, Block, Intercept, Anticipate, Slide Tackle, Aerial Fortress, Technical, Rapid, First Touch, Trickster, Press Proven, Quick Step, Relentless, Long Throw, Bruiser, Enforcer.
+  - Keeper PlayStyles are bits 0–5 of trait2: Far Throw, Footwork, Cross Claimer, Rush Out, Far Reach, Deflector.
+  - A PlayStyle+ is the same bit in the icon field.
+  - The mapping is checked against known players (Van Dijk Aerial Fortress+, Mbappé Quick Step+, Yamal Technical+).
+- **Hidden traits:** in trait2 (bits 6+). These are never touched.
+
+**Engine (`dynamic.ts`)**
+- **Each PlayStyle has:** the positions it suits, weighted attributes, and a PlayStyle / + threshold.
+- **Score** = attribute level + season boost (−3…+5) + role hint (+1, or +2 at ++).
+- **Season boost:** the stat that PlayStyle is about, judged against what his position usually produces:
+  - goals per game (shooting)
+  - assists per game (creative passing)
+  - rating (passing and ball control)
+  - clean-sheet rate and rating (defending, keepers)
+  - cards (Bruiser, Enforcer)
+  - games played (Relentless)
+  - plus 0.6 × his season z against players rated like him
+- **Earning a PlayStyle:** score at the threshold, attributes within 4, and a season boost of 1+.
+- **Earning a PlayStyle+:** the + threshold, attributes within 3, a boost of 2.5+, and 80+ overall.
+- **Without a season:** only a clear attribute case, and never a +.
+- **Caps:**
+  - PlayStyles in all: 9 at 88+, 8 at 84+, 7 at 80+, 5 at 75+, else 4.
+  - PlayStyles+: 3 at 90+, 2 at 85+, 1 at 80+.
+  - At most 3 gains per season.
+- **Downgrades and removals:** only when a real season clearly doesn't back them. These are never ticked by default.
+
+**UI (`Playstyles.tsx`)**
+- **Season chips:** like the Sim desk.
+- **Side list:** search any player, plus "Stand-out seasons" (players 75+ with 15+ games and something earned), filterable by line.
+- **Player panel:**
+  - his season line and roles
+  - PlayStyles now and after
+  - suggestions with "Why" (attributes, the stat, the role)
+  - "Tick all gains"
+  - a full grid with none / PS / PS+ per PlayStyle and its score
+- **Script:** every player you change joins one script.
+
+**Lua (`playstylesLua`)**
+- Finds players the same way as the rating script.
+- Sets or clears only the bits you changed, with plain arithmetic.
+- Logs each player's changes.
