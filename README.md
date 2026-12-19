@@ -755,3 +755,30 @@ A new tab (FC 27). Pick a season, then any player, and it suggests the PlayStyle
 - Finds players the same way as the rating script.
 - Sets or clears only the bits you changed, with plain arithmetic.
 - Logs each player's changes.
+
+## Countries (v74)
+
+A new tab with two sections, "Strongest nations" and "National Team of the Year".
+
+**Strongest nations**
+- **The XI:** every men's nation with 14+ players gets its best possible XI from all its players (`nations.ts`).
+- **Formations tried:** 4-3-3, 4-2-3-1, 4-4-2, 4-1-2-1-2, 3-5-2, 3-4-3 and 4-3-2-1.
+- **Filling the slots:** players are placed greedily on the best player-slot pairs. A listed position counts at full overall, a neighbouring one at −3, the same line at −8.
+- **Strength:** 85% XI average + 15% bench.
+- **Bench:** 12 players, two of them keepers.
+- **National team:** matched by the nationality most of its called-up squad has, so Netherlands ↔ Holland and Türkiye ↔ Turkey. That gives the manager (from the save) and the game's squad rating.
+- **Table:** rank, manager, best XI, strength, bench, the game's squad rating, formation, best player.
+- **Nation page:**
+  - the XI on a pitch
+  - the bench
+  - the manager's called-up squad, marked "best XI" or "not in the best 23"
+  - who's in the best 23 but left out
+
+**National Team of the Year**
+- **What counts:** competitive internationals per season (friendlies left out), read from the season's cup tables and ties.
+- **World Cup / Euro:** taken from whichever save holds most of the edition that ends that season.
+- **Score:** points per game × 15 + goal difference per game × 6 + 0.5 per game (up to 12), plus World Cup or Euro progress. The World Cup counts in full, a Euro / other continental tournament ¾: knockout round 3, last 16 8, quarter-finals 14, semi-finals 22, final 32, winners 45.
+- **Default season:** the latest finished season.
+- **Results:**
+  - Chelsea game, 2027/28: Spain (Euro winners) ahead of Italy (finalists), Portugal, Croatia, Belgium.
+  - Strongest nations: Spain, France, England, Germany, Brazil, Portugal.
